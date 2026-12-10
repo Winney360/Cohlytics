@@ -1,0 +1,20 @@
+Django>=5.2,<6.3
+djangorestframework>=3.15,<4
+djangorestframework-simplejwt>=5.3,<6
+django-filter>=24.3
+django-cors-headers>=4.4
+drf-spectacular>=0.28
+psycopg2-binary>=2.9
+python-dotenv>=1.0
+gunicorn>=22.0
+
+# AI / risk scoring
+scikit-learn>=1.5
+joblib>=1.4
+numpy>=2.0
+
+# Dev / quality
+pytest>=8.0
+pytest-django>=4.8
+ruff>=0.6
+black>=24.0
