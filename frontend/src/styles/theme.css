@@ -1,0 +1,112 @@
+:root {
+  --coh-navy: #13345b;
+  --coh-navy-dark: #0c2340;
+  --coh-teal: #0099a8;
+  --coh-amber: #f59e0b;
+  --coh-bg: #f4f7fb;
+  --coh-border: #e2e8f0;
+}
+
+body {
+  background-color: var(--coh-bg);
+  color: #1e293b;
+  font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.coh-sidebar {
+  width: 256px;
+  min-height: 100vh;
+  background: linear-gradient(180deg, var(--coh-navy) 0%, var(--coh-navy-dark) 100%);
+  color: #fff;
+  flex-shrink: 0;
+}
+
+.coh-brand-bar {
+  border-bottom: 3px solid var(--coh-teal);
+}
+
+.coh-nav-link {
+  color: rgba(255, 255, 255, 0.78);
+  border-radius: 0.5rem;
+  padding: 0.65rem 0.9rem;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  text-decoration: none;
+  font-weight: 500;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.coh-nav-link:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+.coh-nav-link.active {
+  background-color: var(--coh-teal);
+  color: #fff;
+}
+
+.coh-card {
+  background: #fff;
+  border: 1px solid var(--coh-border);
+  border-radius: 0.75rem;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+.coh-kpi-accent {
+  border-top: 3px solid var(--coh-teal);
+}
+
+.coh-kpi-amber {
+  border-top: 3px solid var(--coh-amber);
+}
+
+.coh-btn-primary {
+  background-color: var(--coh-navy);
+  border-color: var(--coh-navy);
+  color: #fff;
+}
+
+.coh-btn-primary:hover {
+  background-color: var(--coh-navy-dark);
+  border-color: var(--coh-navy-dark);
+  color: #fff;
+}
+
+.coh-btn-teal {
+  background-color: var(--coh-teal);
+  border-color: var(--coh-teal);
+  color: #fff;
+}
+
+.coh-btn-teal:hover {
+  background-color: #007f8c;
+  border-color: #007f8c;
+  color: #fff;
+}
+
+.coh-auth-shell {
+  min-height: 100vh;
+  background: linear-gradient(135deg, var(--coh-navy-dark) 0%, var(--coh-navy) 55%, #0f4c6c 100%);
+}
+
+.coh-trend-bar-track {
+  height: 10px;
+  background-color: #e2e8f0;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.coh-trend-bar-fill {
+  height: 100%;
+  background-color: var(--coh-teal);
+  border-radius: 999px;
+}
+
+@media (max-width: 991.98px) {
+  .coh-sidebar {
+    width: 100%;
+    min-height: auto;
+  }
+}
