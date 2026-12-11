@@ -161,3 +161,31 @@ class MilestoneProgress(OrganizationOwnedModel):
 
     def __str__(self) -> str:
         return f"{self.learner} - {self.milestone} ({self.status})"
+
+
+class LearnerProgress(OrganizationOwnedModel):
+    """Latest materialized progress summary for one learner in one cohort."""
+
+    cohort = models.ForeignKey("cohorts.Cohort", on_delete=models.CASCADE, related_name="progress_records")
+    learner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="progress_records")
+    attendance_rate = models.FloatField(default=0)
+    participation_score = models.FloatField(null=True, blank=True)
+    sessions_attended = models.PositiveIntegerField(default=0)
+    sessions_total = models.PositiveIntegerField(default=0)
+    completion_rate = models.FloatField(default=0)
+    overall_progress = models.FloatField(default=0)
+    engagement_score = models.FloatField(default=0)
+    calculated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=("organization", "cohort", "learner"), name="uniq_progress_org_cohort_learner"),
+            models.CheckConstraint(condition=Q(attendance_rate__gte=0) & Q(attendance_rate__lte=100), name="chk_progress_attendance_0_100"),
+            models.CheckConstraint(condition=Q(completion_rate__gte=0) & Q(completion_rate__lte=100), name="chk_progress_completion_0_100"),
+            models.CheckConstraint(condition=Q(overall_progress__gte=0) & Q(overall_progress__lte=100), name="chk_progress_overall_0_100"),
+            models.CheckConstraint(condition=Q(engagement_score__gte=0) & Q(engagement_score__lte=100), name="chk_progress_engagement_0_100"),
+        ]
+        indexes = [models.Index(fields=("organization", "cohort", "engagement_score"), name="idx_progress_org_cohort_eng")]
+
+    def __str__(self) -> str:
+        return f"{self.learner} progress in {self.cohort}"
