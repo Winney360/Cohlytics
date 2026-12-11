@@ -9,8 +9,9 @@ from django.db import transaction
 from apps.analytics.ml import score_learner_risk
 from apps.analytics.models import LearnerRiskSnapshot
 from apps.attendance.models import Attendance, Milestone, MilestoneProgress
-from apps.attendance.services import compute_cohort_learner_progress
-from apps.cohorts.models import Cohort, Enrollment, Program, Session
+from apps.attendance.services import compute_cohort_learner_progress, _session_applies_to_enrollment
+from apps.cohorts.models import Cohort, Enrollment, Group, Program, Session
+from apps.notifications.models import Notification
 
 
 def _build_learner_feature_map(
@@ -32,8 +33,9 @@ def _build_learner_feature_map(
         return []
 
     sessions = list(
-        Session.objects.filter(organization=organization, cohort=cohort)
-        .exclude(status=Session.Status.CANCELLED)
+        Session.objects.filter(organization=organization, cohort=cohort, is_published=True)
+        .exclude(status__in=(Session.Status.CANCELLED, Session.Status.DRAFT))
+        .prefetch_related("target_groups")
         .order_by("session_date", "start_time", "id")
     )
     session_ids = [s.id for s in sessions]
@@ -67,7 +69,7 @@ def _build_learner_feature_map(
         evaluated_sessions = [
             s
             for s in sessions
-            if (s.group_id is None or s.group_id == enrollment.group_id)
+            if _session_applies_to_enrollment(s, enrollment.group_id)
             and (
                 s.status == Session.Status.COMPLETED
                 or s.id in sessions_with_any_attendance
@@ -148,6 +150,7 @@ def _build_learner_feature_map(
             "late_ratio": late_ratio,
             "avg_participation": avg_participation,
             "milestone_completion_rate": milestone_rate,
+            "engagement_score": round(0.6 * attendance_rate + 0.4 * avg_participation, 1),
         }
 
         scored = score_learner_risk(
@@ -161,6 +164,7 @@ def _build_learner_feature_map(
                 "cohort_id": cohort.id,
                 "cohort_name": cohort.name,
                 "learner_id": learner.id,
+                "group_id": enrollment.group_id,
                 "learner_email": learner.email,
                 "learner_name": (
                     f"{learner.first_name} {learner.last_name}".strip() or learner.username
@@ -192,6 +196,11 @@ def evaluate_and_save_cohort_risk(
     if not predictions:
         return []
 
+    previous_by_learner = {}
+    for item in predictions:
+        previous_by_learner[item["learner_id"]] = LearnerRiskSnapshot.objects.filter(
+            organization=organization, cohort=cohort, learner_id=item["learner_id"]
+        ).order_by("-evaluated_at").first()
     snapshots = [
         LearnerRiskSnapshot(
             organization=organization,
@@ -206,10 +215,36 @@ def evaluate_and_save_cohort_risk(
         )
         for item in predictions
     ]
-    return LearnerRiskSnapshot.objects.bulk_create(snapshots)
+    created = LearnerRiskSnapshot.objects.bulk_create(snapshots)
+    alerts = []
+    snapshot_by_learner = {snapshot.learner_id: snapshot for snapshot in created}
+    for item in predictions:
+        previous = previous_by_learner[item["learner_id"]]
+        if item["risk_level"] != "HIGH" or (previous and previous.risk_level == "HIGH"):
+            continue
+        learner_name = item["learner_name"]
+        snapshot = snapshot_by_learner[item["learner_id"]]
+        trainer_ids = set(cohort.trainers.values_list("id", flat=True))
+        trainer_ids.update(cohort.program.trainers.values_list("id", flat=True))
+        if item["group_id"]:
+            group_trainers = cohort.groups.filter(pk=item["group_id"]).values_list("trainers__id", flat=True)
+            trainer_ids.update(trainer_id for trainer_id in group_trainers if trainer_id is not None)
+        for trainer_id in trainer_ids:
+            alerts.append(Notification(
+                organization=organization,
+                recipient_id=trainer_id,
+                risk_snapshot=snapshot,
+                notification_type=Notification.Type.RISK_ALERT,
+                title=f"Learner needs a check-in: {learner_name}",
+                message=" ".join(item["indicators"][:2]),
+                metadata={"cohort_id": cohort.id, "learner_id": item["learner_id"], "risk_score": item["risk_score"]},
+            ))
+    if alerts:
+        Notification.objects.bulk_create(alerts, ignore_conflicts=True)
+    return created
 
 
-def compute_cohort_analytics(*, organization, cohort: Cohort) -> dict:
+def compute_cohort_analytics(*, organization, cohort: Cohort, include_risk: bool = True) -> dict:
     """Build detailed cohort dashboard analytics (trends, participation, trainers, risk)."""
     progress_rows = compute_cohort_learner_progress(
         organization=organization, cohort_id=cohort.id
@@ -244,8 +279,9 @@ def compute_cohort_analytics(*, organization, cohort: Cohort) -> dict:
     )
     sessions = list(
         Session.objects.select_related("trainer")
-        .filter(organization=organization, cohort=cohort)
-        .exclude(status=Session.Status.CANCELLED)
+        .filter(organization=organization, cohort=cohort, is_published=True)
+        .exclude(status__in=(Session.Status.CANCELLED, Session.Status.DRAFT))
+        .prefetch_related("target_groups")
         .order_by("session_date", "start_time", "id")
     )
     attendances = list(
@@ -262,10 +298,13 @@ def compute_cohort_analytics(*, organization, cohort: Cohort) -> dict:
     trainer_buckets: dict[int, dict] = {}
 
     for sess in sessions:
+        target_group_ids = {group.id for group in sess.target_groups.all()}
+        if sess.group_id:
+            target_group_ids.add(sess.group_id)
         expected = sum(
             1
             for e in enrollments
-            if sess.group_id is None or e.group_id == sess.group_id
+            if not target_group_ids or e.group_id in target_group_ids
         )
         sess_atts = att_by_session[sess.id]
         present_count = sum(1 for a in sess_atts if a.status == Attendance.Status.PRESENT)
@@ -333,7 +372,7 @@ def compute_cohort_analytics(*, organization, cohort: Cohort) -> dict:
         for b in trainer_buckets.values()
     ]
 
-    risk_predictions = predict_cohort_risk(organization=organization, cohort=cohort)
+    risk_predictions = predict_cohort_risk(organization=organization, cohort=cohort) if include_risk else []
     risk_summary = {"HIGH": 0, "MEDIUM": 0, "LOW": 0}
     for pred in risk_predictions:
         risk_summary[pred["risk_level"]] += 1
@@ -365,23 +404,70 @@ def compute_cohort_analytics(*, organization, cohort: Cohort) -> dict:
     }
 
 
-def compute_organization_overview(*, organization) -> dict:
-    """Compute organization-level analytics KPIs and per-cohort summaries."""
-    total_programs = Program.objects.filter(organization=organization, is_active=True).count()
-    cohorts = list(
-        Cohort.objects.select_related("program")
-        .filter(organization=organization)
-        .exclude(status=Cohort.Status.ARCHIVED)
-        .order_by("-start_date", "id")
+def compute_group_analytics(*, organization, group: Group, include_risk: bool = True) -> dict:
+    """Return group-only performance, session attendance, and risk summaries."""
+    from apps.attendance.services import _session_applies_to_enrollment
+
+    progress_rows = [
+        row for row in compute_cohort_learner_progress(organization=organization, cohort_id=group.cohort_id)
+        if row["group_id"] == group.id
+    ]
+    learner_ids = {row["learner_id"] for row in progress_rows}
+    sessions = list(
+        Session.objects.filter(organization=organization, cohort_id=group.cohort_id, is_published=True)
+        .exclude(status__in=(Session.Status.DRAFT, Session.Status.CANCELLED))
+        .prefetch_related("target_groups")
+        .order_by("session_date", "start_time", "id")
     )
+    enrollments = list(Enrollment.objects.filter(organization=organization, cohort_id=group.cohort_id, group_id=group.id).exclude(status=Enrollment.Status.DROPPED))
+    attendance_by_session = defaultdict(list)
+    for attendance in Attendance.objects.filter(organization=organization, session__in=sessions, learner_id__in=learner_ids):
+        attendance_by_session[attendance.session_id].append(attendance)
+    attendance_trend = []
+    for session in sessions:
+        if not _session_applies_to_enrollment(session, group.id):
+            continue
+        records = attendance_by_session[session.id]
+        present = sum(item.status in (Attendance.Status.PRESENT, Attendance.Status.LATE) for item in records)
+        expected = len(enrollments)
+        attendance_trend.append({
+            "session_id": session.id,
+            "title": session.title,
+            "session_date": session.session_date,
+            "expected_learners": expected,
+            "attended": present,
+            "attendance_rate": round(100 * present / expected, 1) if expected else 0.0,
+        })
+    predictions = [item for item in predict_cohort_risk(organization=organization, cohort=group.cohort) if item["group_id"] == group.id] if include_risk else []
+    risks = {level: sum(item["risk_level"] == level for item in predictions) for level in ("HIGH", "MEDIUM", "LOW")}
+    count = len(progress_rows)
+    def mean(key):
+        return round(sum(row[key] or 0 for row in progress_rows) / count, 1) if count else 0.0
+    return {
+        "group": {"id": group.id, "name": group.name, "code": group.code, "cohort_id": group.cohort_id, "cohort_name": group.cohort.name, "program_name": group.cohort.program.name},
+        "summary": {"learners_total": count, "avg_attendance_rate": mean("attendance_rate"), "avg_overall_progress": mean("overall_progress"), "avg_engagement_score": mean("engagement_score"), "risk_summary": risks},
+        "attendance_trend": attendance_trend,
+        "learners": [{**row, "risk": next((item for item in predictions if item["learner_id"] == row["learner_id"]), None)} for row in progress_rows],
+    }
+
+
+def compute_organization_overview(*, organization, cohort_ids: list[int] | None = None, include_risk: bool = True) -> dict:
+    """Compute organization-level analytics KPIs and per-cohort summaries."""
+    cohorts_qs = Cohort.objects.select_related("program").filter(organization=organization).exclude(status=Cohort.Status.ARCHIVED)
+    if cohort_ids is not None:
+        cohorts_qs = cohorts_qs.filter(id__in=cohort_ids)
+    cohorts = list(cohorts_qs.order_by("-start_date", "id"))
     active_cohorts = sum(1 for c in cohorts if c.status == Cohort.Status.ACTIVE)
 
-    progress_rows = compute_cohort_learner_progress(organization=organization)
+    progress_rows = []
+    for cohort in cohorts:
+        progress_rows.extend(compute_cohort_learner_progress(organization=organization, cohort_id=cohort.id))
     total_sessions = (
-        Session.objects.filter(organization=organization)
-        .exclude(status=Session.Status.CANCELLED)
-        .count()
+        Session.objects.filter(organization=organization, cohort_id__in=[c.id for c in cohorts], is_published=True)
+        .exclude(status__in=(Session.Status.CANCELLED, Session.Status.DRAFT)).count()
     )
+
+    program_count = Program.objects.filter(organization=organization, is_active=True, cohorts__in=cohorts).distinct().count() if cohort_ids is not None else Program.objects.filter(organization=organization, is_active=True).count()
 
     by_cohort_progress: dict[int, list[dict]] = defaultdict(list)
     for row in progress_rows:
@@ -402,7 +488,7 @@ def compute_organization_overview(*, organization) -> dict:
             if learner_count > 0
             else 0.0
         )
-        preds = predict_cohort_risk(organization=organization, cohort=cohort)
+        preds = predict_cohort_risk(organization=organization, cohort=cohort) if include_risk else []
         cohort_high_risk = sum(1 for p in preds if p["risk_level"] == "HIGH")
         high_risk_count += cohort_high_risk
         cohort_summaries.append(
@@ -422,10 +508,11 @@ def compute_organization_overview(*, organization) -> dict:
         r["avg_participation"] for r in progress_rows if r["avg_participation"] is not None
     ]
     return {
-        "total_programs": total_programs,
+        "total_programs": program_count,
         "total_cohorts": len(cohorts),
         "active_cohorts": active_cohorts,
         "total_enrollments": len(progress_rows),
+        "total_learners": len({row["learner_id"] for row in progress_rows}),
         "total_sessions": total_sessions,
         "avg_attendance_rate": (
             round(sum(r["attendance_rate"] for r in progress_rows) / len(progress_rows), 1)
@@ -435,6 +522,7 @@ def compute_organization_overview(*, organization) -> dict:
         "avg_participation": (
             round(sum(part_values) / len(part_values), 1) if part_values else None
         ),
+        "completion_rate": round(sum(row["overall_progress"] for row in progress_rows) / len(progress_rows), 1) if progress_rows else 0.0,
         "high_risk_learners_count": high_risk_count,
         "cohort_summaries": cohort_summaries,
     }
