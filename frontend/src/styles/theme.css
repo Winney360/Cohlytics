@@ -1,8 +1,11 @@
 :root {
-  --coh-navy: #13345b;
-  --coh-navy-dark: #0c2340;
-  --coh-teal: #0099a8;
-  --coh-amber: #f59e0b;
+  --coh-primary-1: #0F766E;
+  --coh-primary-2: #14B8A6;
+  --coh-accent: #65A30D;
+  --coh-navy: var(--coh-primary-1);
+  --coh-navy-dark: #115e59;
+  --coh-teal: var(--coh-primary-2);
+  --coh-amber: var(--coh-accent);
   --coh-bg: #f4f7fb;
   --coh-border: #e2e8f0;
 }
