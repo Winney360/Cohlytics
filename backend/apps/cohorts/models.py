@@ -13,8 +13,13 @@ DB learning notes:
 from django.conf import settings
 from django.db import models
 from django.db.models import Q
+import secrets
 
 from apps.common.models import OrganizationOwnedModel
+
+
+def generate_group_code():
+    return f"GRP-{secrets.token_hex(6).upper()}"
 
 
 class Program(OrganizationOwnedModel):
@@ -24,6 +29,11 @@ class Program(OrganizationOwnedModel):
     code = models.CharField(max_length=50, blank=True)
     description = models.TextField(blank=True)
     is_active = models.BooleanField(default=True)
+    trainers = models.ManyToManyField(
+        settings.AUTH_USER_MODEL,
+        blank=True,
+        related_name="assigned_programs",
+    )
 
     class Meta:
         ordering = ("name",)
@@ -100,7 +110,13 @@ class Group(OrganizationOwnedModel):
         related_name="groups",
     )
     name = models.CharField(max_length=120)
+    code = models.CharField(max_length=16, unique=True, editable=False, default=generate_group_code)
     description = models.TextField(blank=True)
+    trainers = models.ManyToManyField(
+        settings.AUTH_USER_MODEL,
+        blank=True,
+        related_name="assigned_groups",
+    )
 
     class Meta:
         ordering = ("name",)
@@ -175,6 +191,7 @@ class Session(OrganizationOwnedModel):
     """A scheduled learning session for a Cohort (and optional Group)."""
 
     class Status(models.TextChoices):
+        DRAFT = "draft", "Draft"
         SCHEDULED = "scheduled", "Scheduled"
         IN_PROGRESS = "in_progress", "In progress"
         COMPLETED = "completed", "Completed"
@@ -192,6 +209,11 @@ class Session(OrganizationOwnedModel):
         blank=True,
         related_name="sessions",
     )
+    target_groups = models.ManyToManyField(
+        Group,
+        blank=True,
+        related_name="targeted_sessions",
+    )
     trainer = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -203,7 +225,15 @@ class Session(OrganizationOwnedModel):
     description = models.TextField(blank=True)
     session_date = models.DateField()
     start_time = models.TimeField(null=True, blank=True)
+    end_time = models.TimeField(null=True, blank=True)
     duration_minutes = models.PositiveIntegerField(default=60)
+    meeting_platform = models.CharField(max_length=40, blank=True)
+    meeting_link = models.URLField(blank=True)
+    attendance_opens_at = models.DateTimeField(null=True, blank=True)
+    attendance_closes_at = models.DateTimeField(null=True, blank=True)
+    is_published = models.BooleanField(default=False)
+    attendance_opened_at = models.DateTimeField(null=True, blank=True)
+    attendance_closed_at = models.DateTimeField(null=True, blank=True)
     status = models.CharField(
         max_length=20,
         choices=Status.choices,
