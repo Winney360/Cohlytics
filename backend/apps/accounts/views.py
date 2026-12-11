@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import status, viewsets
 from rest_framework.exceptions import ValidationError
@@ -8,9 +9,10 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
-from apps.accounts.models import Membership
+from apps.accounts.models import Invitation, Membership, User
 from apps.accounts.serializers import (
-    AddOrganizationMemberSerializer,
+    InvitationAcceptanceSerializer,
+    InvitationCreateSerializer,
     CohlyticsTokenObtainPairSerializer,
     LogoutSerializer,
     MeResponseSerializer,
@@ -22,7 +24,7 @@ from apps.accounts.serializers import (
     get_active_memberships_data,
 )
 from apps.common.mixins import TenantScopedMixin
-from apps.common.permissions import IsOrgAdmin, IsOrgTrainerOrAdmin
+from apps.common.permissions import HasOrganizationMembership, IsOrgAdmin
 from apps.common.tenancy import resolve_tenant_membership
 
 
@@ -35,6 +37,7 @@ def _build_me_payload(request) -> dict:
             "name": active_membership.organization.name,
             "slug": active_membership.organization.slug,
             "role": active_membership.role,
+            "onboarding_completed": active_membership.organization.onboarding_completed,
         }
     return {
         "user": UserSummarySerializer(request.user).data,
@@ -45,7 +48,7 @@ def _build_me_payload(request) -> dict:
 
 @extend_schema(tags=["Auth"])
 class RegisterView(APIView):
-    """Register a new user account (and optionally provision their first organization)."""
+    """Create an admin account and its initial organization for onboarding."""
 
     permission_classes = (AllowAny,)
     authentication_classes = ()
@@ -163,17 +166,11 @@ class OrganizationMemberViewSet(TenantScopedMixin, viewsets.ModelViewSet):
     """
 
     queryset = Membership.objects.select_related("user", "organization").order_by("id")
-    http_method_names = ("get", "post", "patch", "delete", "head", "options")
+    serializer_class = OrganizationMemberSerializer
+    http_method_names = ("get", "patch", "delete", "head", "options")
 
     def get_permissions(self):
-        if self.action in ("list", "retrieve"):
-            return [IsOrgTrainerOrAdmin()]
         return [IsOrgAdmin()]
-
-    def get_serializer_class(self):
-        if self.action == "create":
-            return AddOrganizationMemberSerializer
-        return OrganizationMemberSerializer
 
     def get_serializer_context(self):
         context = super().get_serializer_context()
@@ -184,13 +181,6 @@ class OrganizationMemberViewSet(TenantScopedMixin, viewsets.ModelViewSet):
             if membership is not None:
                 context["organization"] = membership.organization
         return context
-
-    def create(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        membership = serializer.save()
-        output = OrganizationMemberSerializer(membership)
-        return Response(output.data, status=status.HTTP_201_CREATED)
 
     def _ensure_not_last_active_admin(self, instance: Membership, new_role: str | None = None, new_active: bool | None = None):
         was_active_admin = instance.role == Membership.Role.ADMIN and instance.is_active
@@ -224,3 +214,52 @@ class OrganizationMemberViewSet(TenantScopedMixin, viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         self._ensure_not_last_active_admin(instance, new_active=False)
         instance.delete()
+
+
+@extend_schema(tags=["Invitations"])
+class InvitationCreateView(APIView):
+    """Admins invite trainers; trainers invite learners into assigned areas."""
+
+    permission_classes = (HasOrganizationMembership,)
+
+    def get(self, request):
+        membership = resolve_tenant_membership(request)
+        if membership.role not in (Membership.Role.ADMIN, Membership.Role.TRAINER):
+            return Response({"detail": "You cannot view invitations."}, status=status.HTTP_403_FORBIDDEN)
+        invitations = Invitation.objects.filter(organization=membership.organization, role=Membership.Role.TRAINER if membership.role == Membership.Role.ADMIN else Membership.Role.LEARNER, status=Invitation.Status.PENDING, expires_at__gt=timezone.now())
+        if membership.role == Membership.Role.TRAINER:
+            invitations = invitations.filter(invited_by=request.user)
+        invitations = invitations.order_by("-created_at")[:100]
+        return Response([{"id": item.id, "email": item.email, "role": item.role, "status": item.status, "expires_at": item.expires_at, "cohort_name": item.cohort.name if item.cohort else None, "group_name": item.group.name if item.group else None} for item in invitations])
+
+    def post(self, request):
+        membership = resolve_tenant_membership(request)
+        if membership.role not in (Membership.Role.ADMIN, Membership.Role.TRAINER):
+            return Response({"detail": "Only admins and trainers can invite members."}, status=status.HTTP_403_FORBIDDEN)
+        role = Membership.Role.TRAINER if membership.role == Membership.Role.ADMIN else Membership.Role.LEARNER
+        serializer = InvitationCreateSerializer(data=request.data, context={"request": request, "organization": membership.organization, "role": role})
+        serializer.is_valid(raise_exception=True)
+        invitation = serializer.save()
+        return Response({"id": invitation.id, "email": invitation.email, "role": invitation.role, "status": invitation.status, "expires_at": invitation.expires_at}, status=status.HTTP_201_CREATED)
+
+
+@extend_schema(tags=["Invitations"])
+class InvitationAcceptView(APIView):
+    """Accept a single-use invitation and create its role-specific membership."""
+
+    permission_classes = ()
+    authentication_classes = ()
+
+    def get(self, request):
+        token = request.query_params.get("token", "")
+        invitation = Invitation.objects.select_related("organization").filter(token_digest=Invitation.digest_token(token)).first()
+        if not invitation or not invitation.is_valid:
+            return Response({"detail": "This invitation is invalid, expired, or already used."}, status=status.HTTP_400_BAD_REQUEST)
+        user = User.objects.filter(email__iexact=invitation.email).first()
+        return Response({"email": invitation.email, "organization_name": invitation.organization.name, "role": invitation.role, "requires_password": not user or not user.has_usable_password()})
+
+    def post(self, request):
+        serializer = InvitationAcceptanceSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = serializer.save()
+        return Response({"detail": "Invitation accepted. Sign in with your email and password.", "email": user.email}, status=status.HTTP_200_OK)
