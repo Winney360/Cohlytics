@@ -13,7 +13,12 @@ DB learning notes:
 """
 
 from django.contrib.auth.models import AbstractUser
+from django.conf import settings
 from django.db import models
+from django.utils import timezone
+from datetime import timedelta
+import hashlib
+import secrets
 
 from apps.common.models import TimeStampedModel
 
@@ -65,3 +70,47 @@ class Membership(TimeStampedModel):
 
     def __str__(self) -> str:
         return f"{self.user} @ {self.organization} ({self.role})"
+
+
+class Invitation(TimeStampedModel):
+    """Single-use, expiring invitation for a trainer or learner account."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        ACCEPTED = "accepted", "Accepted"
+        REVOKED = "revoked", "Revoked"
+        EXPIRED = "expired", "Expired"
+
+    organization = models.ForeignKey("orgs.Organization", on_delete=models.CASCADE, related_name="invitations")
+    email = models.EmailField()
+    role = models.CharField(max_length=20, choices=Membership.Role.choices)
+    first_name = models.CharField(max_length=150, blank=True)
+    last_name = models.CharField(max_length=150, blank=True)
+    program = models.ForeignKey("cohorts.Program", on_delete=models.SET_NULL, null=True, blank=True, related_name="invitations")
+    cohort = models.ForeignKey("cohorts.Cohort", on_delete=models.SET_NULL, null=True, blank=True, related_name="invitations")
+    group = models.ForeignKey("cohorts.Group", on_delete=models.SET_NULL, null=True, blank=True, related_name="invitations")
+    token_digest = models.CharField(max_length=64, unique=True)
+    expires_at = models.DateTimeField()
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING)
+    invited_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="sent_invitations")
+    accepted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=("organization", "email", "status"), name="idx_invite_org_email_status")]
+
+    @staticmethod
+    def issue_token():
+        token = secrets.token_urlsafe(32)
+        return token, hashlib.sha256(token.encode()).hexdigest()
+
+    @staticmethod
+    def digest_token(token):
+        return hashlib.sha256(token.encode()).hexdigest()
+
+    @property
+    def is_valid(self):
+        return self.status == self.Status.PENDING and self.expires_at > timezone.now()
+
+    @classmethod
+    def default_expiry(cls):
+        return timezone.now() + timedelta(days=7)
