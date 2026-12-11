@@ -4,6 +4,7 @@ from rest_framework.routers import DefaultRouter
 from apps.attendance.views import (
     AttendanceViewSet,
     LearnerProgressView,
+    LearnerProgressRecordViewSet,
     MilestoneProgressViewSet,
     MilestoneViewSet,
 )
@@ -14,6 +15,7 @@ router = DefaultRouter()
 router.register("attendance", AttendanceViewSet, basename="attendance")
 router.register("milestones", MilestoneViewSet, basename="milestone")
 router.register("milestone-progress", MilestoneProgressViewSet, basename="milestone-progress")
+router.register("progress-records", LearnerProgressRecordViewSet, basename="progress-record")
 
 urlpatterns = [
     path("", include(router.urls)),
