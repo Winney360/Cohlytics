@@ -17,6 +17,10 @@ export function extractErrorMessage(err, fallback = 'Something went wrong. Pleas
 export const authApi = {
   login: (payload) => apiClient.post('/auth/login/', payload),
   register: (payload) => apiClient.post('/auth/register/', payload),
+  createInvitation: (payload) => apiClient.post('/auth/invitations/', payload),
+  acceptInvitation: (payload) => apiClient.post('/auth/invitations/accept/', payload),
+  invitationDetails: (token) => apiClient.get('/auth/invitations/accept/', { params: { token } }),
+  listInvitations: () => apiClient.get('/auth/invitations/'),
   logout: (refresh) => apiClient.post('/auth/logout/', { refresh }),
   me: () => apiClient.get('/auth/me/'),
   switchOrganization: (organizationId) =>
@@ -29,6 +33,9 @@ export const orgsApi = {
   current: () => apiClient.get('/orgs/current/'),
   listMembers: () => apiClient.get('/orgs/members/', { params: { page_size: 100 } }),
   addMember: (payload) => apiClient.post('/orgs/members/', payload),
+  recommendPlan: (payload) => apiClient.post('/orgs/recommend-plan/', payload),
+  completeOnboarding: (payload) => apiClient.post('/orgs/onboarding/complete/', payload),
+  subscription: () => apiClient.get('/orgs/subscription/'),
 }
 
 export const cohortsApi = {
@@ -43,6 +50,10 @@ export const cohortsApi = {
   createEnrollment: (payload) => apiClient.post('/enrollments/', payload),
   listSessions: (params) => apiClient.get('/sessions/', { params: { page_size: 100, ...params } }),
   createSession: (payload) => apiClient.post('/sessions/', payload),
+  publishSession: (id) => apiClient.post(`/sessions/${id}/publish/`),
+  openAttendance: (id) => apiClient.post(`/sessions/${id}/open_attendance/`),
+  closeAttendance: (id) => apiClient.post(`/sessions/${id}/close_attendance/`),
+  cancelSession: (id) => apiClient.post(`/sessions/${id}/cancel/`),
 }
 
 export const attendanceApi = {
@@ -57,14 +68,19 @@ export const attendanceApi = {
   listProgress: (params) => apiClient.get('/progress/', { params }),
   listMilestones: (params) =>
     apiClient.get('/milestones/', { params: { page_size: 100, ...params } }),
+  progressRecords: (params) => apiClient.get('/progress-records/', { params: { page_size: 100, ...params } }),
 }
 
 export const analyticsApi = {
   overview: () => apiClient.get('/analytics/overview/'),
   cohortDetail: (cohortId) => apiClient.get(`/analytics/cohorts/${cohortId}/`),
+  groupDetail: (groupId) => apiClient.get(`/analytics/groups/${groupId}/`),
   cohortRisk: (cohortId, params) =>
     apiClient.get(`/analytics/cohorts/${cohortId}/risk/`, { params }),
   evaluateRisk: (cohortId) => apiClient.post(`/analytics/cohorts/${cohortId}/evaluate-risk/`),
+  listInterventions: (params) => apiClient.get('/analytics/interventions/', { params: { page_size: 100, ...params } }),
+  createIntervention: (payload) => apiClient.post('/analytics/interventions/', payload),
+  updateIntervention: (id, payload) => apiClient.patch(`/analytics/interventions/${id}/`, payload),
 }
 
 export const notificationsApi = {
