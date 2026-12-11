@@ -40,6 +40,8 @@ def test_cohort_analytics_overview_and_ai_risk_prediction():
     )
 
     org, _ = create_organization_with_admin(name="Analytics Academy", owner=admin)
+    org.subscription.enabled_modules.update(analytics=True, risk_prediction=True)
+    org.subscription.save(update_fields=("enabled_modules", "updated_at"))
     Membership.objects.create(user=trainer, organization=org, role=Membership.Role.TRAINER)
     Membership.objects.create(user=engaged, organization=org, role=Membership.Role.LEARNER)
     Membership.objects.create(user=at_risk, organization=org, role=Membership.Role.LEARNER)
@@ -48,6 +50,7 @@ def test_cohort_analytics_overview_and_ai_risk_prediction():
     cohort = Cohort.objects.create(
         organization=org, program=program, name="Cohort 1", status=Cohort.Status.ACTIVE
     )
+    program.trainers.add(trainer)
     Enrollment.objects.create(organization=org, cohort=cohort, learner=engaged)
     Enrollment.objects.create(organization=org, cohort=cohort, learner=at_risk)
 
@@ -71,6 +74,7 @@ def test_cohort_analytics_overview_and_ai_risk_prediction():
             title=f"Session {idx + 1}",
             session_date=dt,
             status=Session.Status.COMPLETED,
+                is_published=True,
         )
         Attendance.objects.create(
             organization=org,
@@ -137,8 +141,8 @@ def test_cohort_analytics_overview_and_ai_risk_prediction():
     assert preds[at_risk.id]["risk_level"] == "HIGH"
     assert preds[at_risk.id]["risk_score"] >= 65.0
     joined_indicators = " ".join(preds[at_risk.id]["indicators"]).lower()
-    assert "declining" in joined_indicators
-    assert "consecutive missed" in joined_indicators
+    assert "reduced" in joined_indicators
+    assert "missed 3 consecutive sessions" in joined_indicators
 
     # 4. Persist risk snapshots and query snapshot history
     eval_resp = trainer_client.post(
@@ -167,6 +171,8 @@ def test_new_cohort_with_no_attendance_returns_low_risk_and_enforces_isolation()
     )
 
     org_a, _ = create_organization_with_admin(name="Org A", owner=admin_a)
+    org_a.subscription.enabled_modules.update(analytics=True, risk_prediction=True)
+    org_a.subscription.save(update_fields=("enabled_modules", "updated_at"))
     org_b, _ = create_organization_with_admin(name="Org B", owner=admin_b)
     Membership.objects.create(user=learner_a, organization=org_a, role=Membership.Role.LEARNER)
 
