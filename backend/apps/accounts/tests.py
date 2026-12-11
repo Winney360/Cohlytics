@@ -49,6 +49,44 @@ def test_register_with_organization_creates_user_org_subscription_and_admin_memb
     assert org.slug == "emobilis-academy"
     assert org.subscription.plan == Subscription.Plan.CORE
     assert org.subscription.payment_status == Subscription.PaymentStatus.TRIAL
+    assert org.onboarding_completed is False
+
+
+def test_registration_fields_are_separate_from_organization_onboarding(api_client):
+    response = api_client.post(
+        reverse("accounts:register"),
+        data={
+            "email": "onboard@example.com",
+            "password": "StrongPassword123!",
+            "first_name": "Amina",
+            "last_name": "Otieno",
+            "organization_name": "Amina Academy",
+        },
+        format="json",
+    )
+    assert response.status_code == 201
+    org = Organization.objects.get(name="Amina Academy")
+    api_client.credentials(HTTP_AUTHORIZATION=f"Bearer {response.json()['access']}")
+    completed = api_client.post(
+        reverse("orgs:onboarding-complete"),
+        data={
+            "usage_mode": Organization.UsageMode.HAS_LMS,
+            "organization_type": "bootcamp",
+            "estimated_learners": 300,
+            "estimated_trainers": 10,
+            "estimated_programs": 3,
+            "estimated_cohorts": 5,
+            "selected_plan": Organization.Plan.ANALYTICS,
+        },
+        format="json",
+    )
+    assert completed.status_code == 200
+    org.refresh_from_db()
+    assert org.onboarding_completed is True
+    assert org.usage_mode == Organization.UsageMode.HAS_LMS
+    assert org.estimated_learners == 300
+    assert org.subscription.plan == Subscription.Plan.ANALYTICS
+    assert org.subscription.enabled_modules["risk_prediction"] is True
 
 
 def test_login_refresh_logout_and_me(api_client):
