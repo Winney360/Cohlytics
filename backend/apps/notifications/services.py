@@ -65,14 +65,7 @@ def send_session_reminders(
     session: Session, *, custom_message: str = ""
 ) -> list[Notification]:
     """Send session reminder notifications to enrolled learners for `session`."""
-    qs = Enrollment.objects.filter(
-        organization=session.organization,
-        cohort=session.cohort,
-    ).exclude(status=Enrollment.Status.DROPPED)
-    if session.group_id is not None:
-        qs = qs.filter(group_id=session.group_id)
-
-    recipient_ids = sorted(set(qs.values_list("learner_id", flat=True)))
+    recipient_ids = session_recipient_ids(session)
     if not recipient_ids:
         return []
 
@@ -86,6 +79,24 @@ def send_session_reminders(
         f"({session.duration_minutes} mins)."
     )
 
+    return _create_session_notifications(session, recipient_ids, title, message)
+
+
+def session_recipient_ids(session: Session) -> list[int]:
+    qs = Enrollment.objects.filter(
+        organization=session.organization,
+        cohort=session.cohort,
+    ).exclude(status=Enrollment.Status.DROPPED)
+    group_ids = set(session.target_groups.values_list("id", flat=True))
+    if session.group_id:
+        group_ids.add(session.group_id)
+    if group_ids:
+        qs = qs.filter(group_id__in=group_ids)
+
+    return sorted(set(qs.values_list("learner_id", flat=True)))
+
+
+def _create_session_notifications(session: Session, recipient_ids: list[int], title: str, message: str):
     notifications = [
         Notification(
             organization=session.organization,
@@ -103,3 +114,12 @@ def send_session_reminders(
         for user_id in recipient_ids
     ]
     return Notification.objects.bulk_create(notifications)
+
+
+def dispatch_session_published(session: Session) -> list[Notification]:
+    """Notify targeted learners when a trainer publishes a session."""
+    recipients = session_recipient_ids(session)
+    if not recipients:
+        return []
+    message = f"{session.title} is scheduled for {session.session_date}."
+    return _create_session_notifications(session, recipients, f"New session: {session.title}", message)
