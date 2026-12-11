@@ -46,6 +46,7 @@ def test_announcement_fanout_group_scoping_and_read_inbox():
 
     program = Program.objects.create(organization=org, name="Web Dev")
     cohort = Cohort.objects.create(organization=org, program=program, name="Cohort 6")
+    cohort.trainers.add(trainer)
     group_a = Group.objects.create(organization=org, cohort=cohort, name="Group A")
     group_b = Group.objects.create(organization=org, cohort=cohort, name="Group B")
 
@@ -78,7 +79,7 @@ def test_announcement_fanout_group_scoping_and_read_inbox():
     assert lb_client.get(reverse("notifications:notification-unread-count")).json()["unread_count"] == 0
 
     # 2. Org-wide announcement reaches active members (both learners + admin, excluding author)
-    ann_org = trainer_client.post(
+    ann_org = _auth_client(admin, org.id).post(
         reverse("notifications:announcement-list"),
         data={"title": "Holiday Notice", "body": "Closed Friday.", "is_pinned": True},
         format="json",
@@ -138,12 +139,17 @@ def test_session_reminders_and_cross_tenant_guards():
 
     prog_a = Program.objects.create(organization=org_a, name="Prog A")
     cohort_a = Cohort.objects.create(organization=org_a, program=prog_a, name="C1")
+    trainer = User.objects.create_user(email="trainer@rem.org", username="rem_trainer", password="StrongPassword123!")
+    Membership.objects.create(user=trainer, organization=org_a, role=Membership.Role.TRAINER)
+    cohort_a.trainers.add(trainer)
     Enrollment.objects.create(organization=org_a, cohort=cohort_a, learner=learner_a)
     sess_a = Session.objects.create(
         organization=org_a,
         cohort=cohort_a,
         title="React Hooks",
         session_date="2026-04-01",
+        trainer=trainer,
+        is_published=True,
     )
     cancelled_a = Session.objects.create(
         organization=org_a,
@@ -162,7 +168,7 @@ def test_session_reminders_and_cross_tenant_guards():
         session_date="2026-04-01",
     )
 
-    client_a = _auth_client(admin_a, org_a.id)
+    client_a = _auth_client(trainer, org_a.id)
     rem = client_a.post(
         reverse("notifications:session-reminders"),
         data={"session": sess_a.id},
