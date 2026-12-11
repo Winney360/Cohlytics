@@ -8,10 +8,8 @@ psycopg2-binary>=2.9
 python-dotenv>=1.0
 gunicorn>=22.0
 
-# AI / risk scoring
-scikit-learn>=1.5
-joblib>=1.4
-numpy>=2.0
+# Risk scoring currently uses explainable feature scoring. Add a trained model
+# dependency only when a validated outcomes dataset and model are available.
 
 # Dev / quality
 pytest>=8.0
