@@ -33,7 +33,39 @@ class IsOrgAdmin(HasOrganizationMembership):
     allowed_roles = (Membership.Role.ADMIN,)
 
 
+class IsOrgTrainer(HasOrganizationMembership):
+    """Allows access only to trainers in the active organization."""
+
+    allowed_roles = (Membership.Role.TRAINER,)
+
+
+class IsOrgLearner(HasOrganizationMembership):
+    """Allows access only to learners in the active organization."""
+
+    allowed_roles = (Membership.Role.LEARNER,)
+
+
 class IsOrgTrainerOrAdmin(HasOrganizationMembership):
     """Allows access to trainers and admins of the active organization."""
 
     allowed_roles = (Membership.Role.ADMIN, Membership.Role.TRAINER)
+
+
+class HasSubscriptionModule(BasePermission):
+    required_module = ""
+    message = "This feature is not included in the organization’s current plan."
+
+    def has_permission(self, request, view) -> bool:
+        membership = resolve_tenant_membership(request)
+        return bool(
+            membership
+            and membership.organization.subscription.enabled_modules.get(self.required_module, False)
+        )
+
+
+class HasAnalyticsModule(HasSubscriptionModule):
+    required_module = "analytics"
+
+
+class HasRiskPredictionModule(HasSubscriptionModule):
+    required_module = "risk_prediction"
