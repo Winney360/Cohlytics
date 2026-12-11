@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from apps.accounts.models import Membership
 from apps.accounts.serializers import UserSummarySerializer
 from apps.cohorts.models import Session
 from apps.cohorts.serializers import TenantSerializerMixin, _require_same_org
@@ -48,6 +49,20 @@ class AnnouncementSerializer(TenantSerializerMixin, serializers.ModelSerializer)
         _require_same_org(cohort, org, "cohort")
         _require_same_org(group, org, "group")
 
+        request = self.context.get("request")
+        if request and request.user.is_authenticated:
+            membership = request.membership if hasattr(request, "membership") else None
+            if membership and membership.role == Membership.Role.TRAINER and cohort is None:
+                raise serializers.ValidationError({"cohort": "Trainers may only announce to assigned cohorts or groups."})
+        if request and request.user.is_authenticated and cohort is not None:
+            from django.db.models import Q
+            if not cohort.__class__.objects.filter(pk=cohort.pk).filter(
+                Q(trainers=request.user)
+                | Q(program__trainers=request.user)
+                | Q(groups__trainers=request.user)
+            ).exists():
+                raise serializers.ValidationError({"cohort": "You are not assigned to this cohort."})
+
         if group is not None and cohort is None:
             raise serializers.ValidationError(
                 {"group": "A cohort must be selected when targeting a specific group."}
@@ -67,6 +82,7 @@ class NotificationSerializer(serializers.ModelSerializer):
             "notification_type",
             "announcement",
             "session",
+            "risk_snapshot",
             "title",
             "message",
             "is_read",
