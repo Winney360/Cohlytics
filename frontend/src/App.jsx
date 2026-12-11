@@ -1,122 +1,333 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { BrowserRouter, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { AuthProvider } from './context/AuthContext'
+import { useAuth } from './context/useAuth'
+import { analyticsApi, attendanceApi, authApi, cohortsApi, extractErrorMessage, notificationsApi, orgsApi } from './api/services'
 import './App.css'
 
+const adminNavItems = [
+  { to: '/', label: 'Overview', icon: 'bi-grid-1x2' },
+  { to: '/cohorts', label: 'Programs & cohorts', icon: 'bi-people' },
+  { to: '/people', label: 'People', icon: 'bi-person-lines-fill' },
+  { to: '/analytics', label: 'Analytics & risk', icon: 'bi-graph-up-arrow' },
+  { to: '/subscription', label: 'Subscription', icon: 'bi-credit-card' },
+]
+const trainerNavItems = [...adminNavItems.filter((item) => item.to !== '/people' && item.to !== '/subscription'), { to: '/people', label: 'Learners', icon: 'bi-person-lines-fill' }, { to: '/sessions', label: 'Sessions', icon: 'bi-calendar3' }]
+const learnerNavItems = [{ to: '/', label: 'My learning', icon: 'bi-grid-1x2' }, { to: '/sessions', label: 'My sessions', icon: 'bi-calendar3' }]
+
 function App() {
-  const [count, setCount] = useState(0)
-
-  return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+  return <BrowserRouter><AuthProvider><AppRoutes /></AuthProvider></BrowserRouter>
 }
+
+function AppRoutes() {
+  const { user, activeOrg, activeRole, loading } = useAuth()
+  const location = useLocation()
+  const navItems = activeRole === 'learner' ? learnerNavItems : activeRole === 'trainer' ? trainerNavItems : adminNavItems
+  if (loading) return <div className="loading-screen"><span className="spinner-border text-info" /> <span>Loading Cohlytics…</span></div>
+  if (location.pathname === '/accept-invitation') return <InvitationAcceptPage />
+  if (user && location.pathname === '/onboarding') return <OrganizationOnboarding />
+  if (!user) {
+    if (location.pathname === '/login' || location.pathname === '/register') {
+      return <AuthScreen initialMode={location.pathname === '/register' ? 'register' : 'login'} />
+    }
+    return <LandingPage />
+  }
+  if (activeOrg?.role === 'admin' && activeOrg.onboarding_completed === false) return <Navigate to="/onboarding" replace />
+  if (!activeOrg) return <OrganizationSetup />
+  return <div className="app-frame">
+    <aside className="sidebar">
+      <div className="brand"><span className="brand-mark"><i className="bi bi-bar-chart-line-fill" /></span><span>Cohlytics<small>LEARNING INTELLIGENCE</small></span></div>
+      <div className="workspace-label">WORKSPACE</div>
+      <nav className="side-nav">{navItems.map((item) => <NavLink key={item.to} to={item.to} end={item.to === '/'} className={({ isActive }) => `side-link${isActive ? ' active' : ''}`}><i className={`bi ${item.icon}`} /><span>{item.label}</span></NavLink>)}</nav>
+      <div className="sidebar-bottom"><div className="help-card"><i className="bi bi-lightbulb" /><strong>Stay ahead of risk</strong><p>Use engagement trends to spot learners who may need support.</p><NavLink to="/analytics">View insights <i className="bi bi-arrow-right" /></NavLink></div><div className="side-footer">Cohlytics <span>v0.1 · MVP</span></div></div>
+    </aside>
+    <main className="main-column">
+      <header className="topbar"><div className="breadcrumb"><span>Workspace</span><i className="bi bi-chevron-right" /><strong>{navItems.find((x) => x.to === location.pathname)?.label || 'Cohlytics'}</strong></div><HeaderActions /></header>
+      <Routes><Route path="/" element={activeRole === 'learner' ? <LearnerHome /> : activeRole === 'trainer' ? <TrainerHome /> : <OverviewPage />} /><Route path="/cohorts" element={activeRole !== 'learner' ? <CohortsPage /> : <Navigate to="/" replace />} /><Route path="/sessions" element={activeRole !== 'admin' ? <SessionsPage /> : <Navigate to="/" replace />} /><Route path="/analytics" element={activeRole !== 'learner' ? <AnalyticsPage /> : <Navigate to="/" replace />} /><Route path="/group-analytics/:groupId" element={activeRole !== 'learner' ? <GroupAnalyticsPage /> : <Navigate to="/" replace />} /><Route path="/people" element={activeRole === 'admin' || activeRole === 'trainer' ? <PeoplePage /> : <Navigate to="/" replace />} /><Route path="/subscription" element={activeRole === 'admin' ? <SubscriptionPage /> : <Navigate to="/" replace />} /><Route path="*" element={<Navigate to="/" replace />} /></Routes>
+    </main>
+  </div>
+}
+
+function OrgSwitcher() {
+  const { memberships, activeOrg, switchOrganization } = useAuth()
+  return memberships.length > 1 ? <select className="org-select" aria-label="Active organization" value={activeOrg?.id || ''} onChange={(e) => switchOrganization(e.target.value)}>{memberships.map((m) => <option key={m.id} value={m.organization_id}>{m.organization_name}</option>)}</select> : <div className="org-pill"><i className="bi bi-buildings" />{activeOrg?.name}</div>
+}
+
+function HeaderActions() {
+  const { user, logout } = useAuth()
+  return <div className="top-actions"><OrgSwitcher /><div className="user-chip"><span className="avatar">{initials(user)}</span><span className="user-meta"><strong>{displayName(user)}</strong><small>{user?.email}</small></span></div><button className="icon-button" aria-label="Sign out" title="Sign out" onClick={logout}><i className="bi bi-box-arrow-right" /></button></div>
+}
+
+function AuthScreen({ initialMode = 'login' }) {
+  const [mode, setMode] = useState(initialMode)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const { login, register } = useAuth()
+  const navigate = useNavigate()
+  const isRegister = mode === 'register'
+  async function submit(e) {
+    e.preventDefault(); setError(''); setBusy(true)
+    const form = new FormData(e.currentTarget)
+    try {
+      if (isRegister) {
+        await register(Object.fromEntries(form.entries()))
+        navigate('/onboarding', { replace: true })
+      }
+      else await login(form.get('email'), form.get('password'))
+    } catch (err) { setError(extractErrorMessage(err, 'We could not sign you in. Check your details and try again.')) }
+    finally { setBusy(false) }
+  }
+  return <div className="auth-layout"><section className="auth-story"><div className="brand brand-light"><span className="brand-mark"><i className="bi bi-bar-chart-line-fill" /></span><span>Cohlytics<small>LEARNING INTELLIGENCE</small></span></div><div className="story-copy"><div className="eyebrow light"><span /> COHORT INTELLIGENCE PLATFORM</div><h1>See the signals.<br /><em>Support every learner.</em></h1><p>One clear view of your programs, participation, and learner progress.</p><div className="story-stat"><div><strong>01</strong><span>Track engagement<br />as it happens</span></div><div><strong>02</strong><span>Spot learners who<br />need support</span></div><div><strong>03</strong><span>Make better<br />program decisions</span></div></div></div><div className="story-foot">Built for teams that run cohort based learning.</div></section><section className="auth-panel"><div className="auth-form-wrap"><div className="eyebrow">WELCOME TO COHLYTICS</div><h2>{isRegister ? 'Create your account' : 'Welcome back'}</h2><p className="muted">{isRegister ? 'Create your admin account. We’ll help you set up your organization next.' : 'Sign in to continue to your learning dashboard.'}</p>{error && <div className="alert alert-danger py-2">{error}</div>}<form onSubmit={submit} className="auth-form">
+    {isRegister && <><div className="form-row"><Field label="First name" name="first_name" placeholder="Amina" required /><Field label="Last name" name="last_name" placeholder="Otieno" required /></div><Field label="Organization name" name="organization_name" placeholder="e.g. Acme Learning" required /></>}
+    <Field label="Email address" name="email" type="email" placeholder="you@organization.com" required /><Field label="Password" name="password" type="password" placeholder="••••••••" required minLength={isRegister ? 8 : undefined} />
+    <button className="btn btn-dark w-100 auth-submit" disabled={busy}>{busy ? 'Please wait…' : isRegister ? 'Create account' : 'Sign in'} <i className="bi bi-arrow-right" /></button></form><div className="auth-toggle">{isRegister ? 'Already have an account?' : 'New to Cohlytics?'} <button onClick={() => { setMode(isRegister ? 'login' : 'register'); setError('') }}>{isRegister ? 'Sign in' : 'Create an account'}</button></div><div className="auth-legal">By continuing, you agree to use learner data responsibly.</div></div></section></div>
+}
+
+function InvitationAcceptPage() {
+  const [error, setError] = useState(''); const [details, setDetails] = useState(null); const [accepted, setAccepted] = useState(false); const [busy, setBusy] = useState(false)
+  const token = new URLSearchParams(window.location.search).get('token') || ''
+  const navigate = useNavigate()
+  useEffect(() => { if (token) authApi.invitationDetails(token).then((response) => setDetails(response.data)).catch((err) => setError(extractErrorMessage(err))) }, [token])
+  async function submit(event) {
+    event.preventDefault(); setError('')
+    const form = new FormData(event.currentTarget)
+    if (details?.requires_password && form.get('password') !== form.get('confirm_password')) return setError('Passwords do not match.')
+    setBusy(true)
+    try { await authApi.acceptInvitation({ token, ...(details?.requires_password ? { password: form.get('password') } : {}) }); setAccepted(true) }
+    catch (err) { setError(extractErrorMessage(err)) } finally { setBusy(false) }
+  }
+  if (accepted) return <div className="setup-screen"><div className="setup-card"><h2>Invitation accepted</h2><p>Your account is ready. Sign in with your email and new password.</p><button className="btn btn-dark" onClick={() => navigate('/login', { replace: true })}>Continue to sign in</button></div></div>
+  return <div className="setup-screen"><div className="setup-card"><div className="brand"><span className="brand-mark"><i className="bi bi-bar-chart-line-fill" /></span><span>Cohlytics<small>LEARNING INTELLIGENCE</small></span></div><h2>Join your learning team</h2><p className="muted">{details ? `${details.email} · ${details.organization_name} · ${pretty(details.role)}` : 'Checking your invitation…'}</p>{error && <div className="alert alert-danger py-2">{error}</div>}{token && details ? <form onSubmit={submit}>{details.requires_password ? <><Field label="Create password" name="password" type="password" minLength="8" required /><Field label="Confirm password" name="confirm_password" type="password" minLength="8" required /></> : <p className="small text-secondary">This email already has a Cohlytics account. Accept the invitation, then sign in with your existing password.</p>}<button className="btn btn-dark w-100" disabled={busy}>{busy ? 'Accepting…' : 'Accept invitation'}</button></form> : !token ? <ErrorNotice message="This invitation link is missing its token." /> : null}</div></div>
+}
+
+function LandingPage() {
+  return <div className="landing-page" id="top">
+    <header className="landing-nav"><a className="brand landing-brand" href="/"><span className="brand-mark"><i className="bi bi-bar-chart-line-fill" /></span><span>Cohlytics<small>LEARNING INTELLIGENCE</small></span></a><nav className="landing-nav-links"><a href="#platform">Platform</a><a href="#how-it-works">How it works</a><a href="#for-teams">For learning teams</a></nav><div className="landing-nav-actions"><NavLink className="landing-login" to="/login">Sign in</NavLink><NavLink className="btn btn-dark landing-nav-cta" to="/register">Get started <i className="bi bi-arrow-up-right" /></NavLink></div></header>
+    <main>
+      <section className="landing-hero"><div className="landing-hero-copy"><div className="eyebrow landing-eyebrow"><span /> COHORT INTELLIGENCE PLATFORM</div><h1>Know who’s learning.<br /><em>Know who needs support.</em></h1><p>One clear view of attendance, progress, and learner engagement across every cohort. Make the next step easier to see.</p><div className="landing-hero-actions"><NavLink className="btn btn-dark" to="/register">Start with Cohlytics <i className="bi bi-arrow-right ms-2" /></NavLink><a className="landing-secondary-action" href="#platform"><span><i className="bi bi-play-fill" /></span> Explore the platform</a></div><div className="landing-hero-note"><i className="bi bi-check2-circle" /> For bootcamps, training institutions, NGOs, and learning teams</div></div><div className="landing-visual" aria-label="Illustration of a learning analytics dashboard"><div className="visual-orbit orbit-one" /><div className="visual-orbit orbit-two" /><div className="visual-glow" /><div className="dash-window"><div className="dash-window-top"><span className="dash-dots"><i /><i /><i /></span><span>LEARNING OVERVIEW</span><i className="bi bi-three-dots" /></div><div className="dash-welcome"><div><small>MONDAY, 14 OCTOBER</small><strong>Your programs at a glance</strong></div><span className="dash-avatar">AM</span></div><div className="dash-mini-stats"><div><span>Active learners</span><strong>248</strong><small><i className="bi bi-arrow-up-right" /> Across 8 cohorts</small></div><div><span>Attendance</span><strong>86<small>%</small></strong><small><i className="bi bi-activity" /> This learning cycle</small></div></div><div className="dash-chart-head"><div><strong>Engagement over time</strong><small>Weekly participation</small></div><span>Last 8 weeks <i className="bi bi-chevron-down" /></span></div><div className="dash-chart"><div className="chart-y"><span>100</span><span>75</span><span>50</span><span>25</span></div><div className="chart-area"><div className="chart-lines"><i /><i /><i /><i /></div><svg viewBox="0 0 340 125" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="chartFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#16a5a0" stopOpacity=".2"/><stop offset="100%" stopColor="#16a5a0" stopOpacity="0"/></linearGradient></defs><path d="M0 93 C25 82 27 72 50 78 S80 94 100 64 S130 77 151 54 S185 68 204 43 S235 61 254 37 S285 51 305 24 S325 35 340 14 V125 H0Z" fill="url(#chartFill)"/><path d="M0 93 C25 82 27 72 50 78 S80 94 100 64 S130 77 151 54 S185 68 204 43 S235 61 254 37 S285 51 305 24 S325 35 340 14" fill="none" stroke="#069b98" strokeWidth="3" vectorEffect="non-scaling-stroke"/></svg><div className="chart-x"><span>Wk 1</span><span>Wk 2</span><span>Wk 3</span><span>Wk 4</span><span>Wk 5</span><span>Wk 6</span><span>Wk 7</span><span>Wk 8</span></div></div></div><div className="dash-risk"><span className="risk-alert-icon"><i className="bi bi-heart-pulse" /></span><span><strong>A learner may need a check-in</strong><small>Engagement has changed this week</small></span><i className="bi bi-arrow-up-right ms-auto" /></div></div><div className="float-tag float-tag-top"><span><i className="bi bi-check2" /></span> Progress, made visible</div><div className="float-tag float-tag-bottom"><span className="float-dot" /> Early signals, clear next steps</div></div></section>
+      <section className="landing-proof"><div><strong>From attendance sheets</strong><span>to a clearer view of participation</span></div><i className="bi bi-arrow-right" /><div><strong>From end of term reports</strong><span>to useful signals along the way</span></div><i className="bi bi-arrow-right" /><div><strong>From “who attended?”</strong><span>to “who needs support?”</span></div></section>
+      <section className="landing-section" id="platform"><div className="section-intro"><div className="eyebrow">ONE CONNECTED WORKSPACE</div><h2>The full picture of<br />every learning cohort.</h2><p>Bring program operations and learner insight together, so your team can focus on helping people make progress.</p></div><div className="feature-grid"><article className="feature-card feature-wide"><div className="feature-icon teal"><i className="bi bi-people" /></div><span className="feature-index">01 / ORGANIZE</span><h3>Programs, cohorts, and people</h3><p>Keep organizations, programs, cohorts, trainers, and learners connected in one place.</p><div className="org-tree"><span>Organization</span><i className="bi bi-chevron-right" /><span>Program</span><i className="bi bi-chevron-right" /><span>Cohort</span><i className="bi bi-chevron-right" /><span>Learners</span></div></article><article className="feature-card"><div className="feature-icon blue"><i className="bi bi-calendar2-check" /></div><span className="feature-index">02 / PARTICIPATION</span><h3>Attendance with context</h3><p>Record sessions and participation, then understand how engagement patterns change over time.</p><div className="attendance-art"><div><span className="attendance-check"><i className="bi bi-check-lg" /></span><span><b>Today’s session</b><small>Product design workshop</small></span><strong>24 <small>/ 28</small></strong></div><div className="attend-avatars"><i>AM</i><i>JN</i><i>SK</i><i>+21</i></div></div></article><article className="feature-card feature-risk"><div className="feature-icon amber"><i className="bi bi-stars" /></div><span className="feature-index">03 / EARLY SUPPORT</span><h3>Notice when someone needs help</h3><p>Risk indicators help trainers spot changing engagement and choose a timely, human check-in.</p><div className="risk-art"><span className="risk-art-badge"><i className="bi bi-heart-pulse" /></span><span><b>Engagement shifted</b><small>Attendance has dropped recently</small></span><span className="risk-art-status">CHECK IN</span></div></article></div></section>
+      <section className="landing-how" id="how-it-works"><div className="how-copy"><div className="eyebrow">A PRACTICAL WAY TO GET STARTED</div><h2>Start with your next<br />learning cycle.</h2><p>Bring your team into one workspace, start tracking sessions, and build a more complete picture as your learners progress.</p><NavLink className="text-link" to="/register">Create your workspace <i className="bi bi-arrow-right" /></NavLink></div><div className="how-steps"><div><span>01</span><section><strong>Set up your organization</strong><p>Create programs, cohorts, and invite your learning team.</p></section><i className="bi bi-buildings" /></div><div><span>02</span><section><strong>Run sessions and track progress</strong><p>Record attendance and keep learner progress in view.</p></section><i className="bi bi-calendar2-week" /></div><div><span>03</span><section><strong>Turn signals into support</strong><p>Review cohort insights and follow up when learners need help.</p></section><i className="bi bi-lightbulb" /></div></div></section>
+      <section className="landing-audience" id="for-teams"><div className="audience-label"><span className="eyebrow">MADE FOR LEARNING TEAMS</span><h2>Works with the way<br />your organization learns.</h2></div><div className="audience-copy"><p>Run your learning programs in Cohlytics, or add an analytics layer alongside the LMS you already use. Start with cohort management and participation, then grow into deeper progress insights.</p><div className="audience-tags"><span><i className="bi bi-mortarboard" /> Training institutions</span><span><i className="bi bi-code-square" /> Bootcamps</span><span><i className="bi bi-globe2" /> NGOs & programs</span><span><i className="bi bi-building" /> Corporate learning</span></div></div></section>
+      <section className="landing-cta"><div><span className="eyebrow light">MAKE LEARNER PROGRESS VISIBLE</span><h2>Better insight starts<br />with one cohort.</h2><p>Set up your workspace and bring your learning team together.</p></div><NavLink className="btn landing-cta-button" to="/register">Create your workspace <i className="bi bi-arrow-up-right ms-2" /></NavLink><span className="cta-orbit" /></section>
+    </main><footer className="landing-footer"><a className="brand landing-brand" href="#top"><span className="brand-mark"><i className="bi bi-bar-chart-line-fill" /></span><span>Cohlytics<small>LEARNING INTELLIGENCE</small></span></a><span>© 2026 Cohlytics. Cohort learning, understood.</span><a href="#platform">Explore the platform <i className="bi bi-arrow-up-right" /></a></footer>
+  </div>
+}
+
+function OrganizationSetup() {
+  const { memberships, switchOrganization, logout } = useAuth()
+  return <div className="setup-screen"><div className="setup-card"><div className="brand"><span className="brand-mark"><i className="bi bi-bar-chart-line-fill" /></span><span>Cohlytics<small>LEARNING INTELLIGENCE</small></span></div><h2>No organization selected</h2><p className="muted">Choose a workspace to open your dashboard.</p>{memberships.map((m) => <button className="workspace-choice" key={m.id} onClick={() => switchOrganization(m.organization_id)}><i className="bi bi-buildings" /><span><strong>{m.organization_name}</strong><small>{m.role}</small></span><i className="bi bi-arrow-right" /></button>)}{memberships.length === 0 && <p className="small text-secondary">Ask an organization admin to invite you, or create a new account with an organization name.</p>}<button className="btn btn-link mt-2" onClick={logout}>Sign out</button></div></div>
+}
+
+function OrganizationOnboarding() {
+  const { activeOrg, activeRole, refreshSession } = useAuth()
+  const navigate = useNavigate()
+  const [step, setStep] = useState(1)
+  const [usageMode, setUsageMode] = useState('has_lms')
+  const [details, setDetails] = useState({ organization_type: 'bootcamp', estimated_learners: 0, estimated_trainers: 0, estimated_programs: 0, estimated_cohorts: 0 })
+  const [recommendation, setRecommendation] = useState(null)
+  const [selectedPlan, setSelectedPlan] = useState('core')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  if (activeRole !== 'admin') return <div className="setup-screen"><div className="setup-card"><h2>Admin access required</h2><p>Only an organization admin can complete setup.</p><button className="btn btn-dark" onClick={() => navigate('/', { replace: true })}>Return to Cohlytics</button></div></div>
+
+  async function getRecommendation(event) {
+    event.preventDefault(); setError(''); setBusy(true)
+    const form = new FormData(event.currentTarget)
+    const values = { organization_type: form.get('organization_type'), estimated_learners: Number(form.get('estimated_learners')), estimated_trainers: Number(form.get('estimated_trainers')), estimated_programs: Number(form.get('estimated_programs')), estimated_cohorts: Number(form.get('estimated_cohorts')) }
+    try {
+      const response = await orgsApi.recommendPlan({ usage_mode: usageMode, estimated_learners: values.estimated_learners, estimated_trainers: values.estimated_trainers, estimated_programs: values.estimated_programs, estimated_cohorts: values.estimated_cohorts })
+      setDetails(values); setRecommendation(response.data); setSelectedPlan(response.data.plan); setStep(4)
+    } catch (err) { setError(extractErrorMessage(err)) } finally { setBusy(false) }
+  }
+  async function finish() {
+    setError(''); setBusy(true)
+    try {
+      await orgsApi.completeOnboarding({ usage_mode: usageMode, ...details, selected_plan: selectedPlan })
+      await refreshSession()
+      navigate('/', { replace: true })
+    } catch (err) { setError(extractErrorMessage(err)) } finally { setBusy(false) }
+  }
+  const plans = [
+    { id: 'core', name: 'Core', price: 'KSh 5,000–10,000/month', features: ['Programs and cohorts', 'Groups, learners, and trainers', 'Sessions and attendance', 'Basic progress tracking'] },
+    { id: 'analytics', name: 'Analytics', price: 'KSh 15,000–25,000/month', features: ['Everything in Core', 'Progress and engagement analytics', 'Reports and cohort insights', 'AI learner risk prediction'] },
+    { id: 'learning_platform', name: 'Learning Platform', price: 'KSh 30,000–50,000/month', features: ['Everything in Analytics', 'Lightweight learning platform', 'Content and assessment modules as they launch'] },
+  ]
+  return <div className="setup-screen"><div className="setup-card onboarding-card"><div className="brand"><span className="brand-mark"><i className="bi bi-bar-chart-line-fill" /></span><span>Cohlytics<small>LEARNING INTELLIGENCE</small></span></div><div className="onboarding-progress">STEP {step} OF 4 <span>{['Welcome', 'LMS setup', 'Organization', 'Plan'][step - 1]}</span></div>
+    {error && <div className="alert alert-danger py-2">{error}</div>}
+    {step === 1 && <><h2>Welcome to Cohlytics{activeOrg?.name ? `, ${activeOrg.name}` : ''}</h2><p className="muted">Let’s set up your organization. Cohlytics helps learning teams manage cohorts, track participation, understand progress, and spot learners who may need support.</p><ul className="onboarding-features"><li>Manage programs, cohorts, trainers, and learners</li><li>Track attendance, engagement, and progress</li><li>Use analytics and AI risk insights to take action early</li></ul><button className="btn btn-dark w-100" onClick={() => setStep(2)}>Set up my organization <i className="bi bi-arrow-right ms-1" /></button></>}
+    {step === 2 && <><h2>How will you use Cohlytics?</h2><p className="muted">Choose how Cohlytics fits with your learning tools.</p><div className="choice-stack"><label className={`onboarding-choice ${usageMode === 'no_lms' ? 'selected' : ''}`}><input type="radio" name="usage_mode" checked={usageMode === 'no_lms'} onChange={() => setUsageMode('no_lms')} /><span><strong>We do not have an LMS</strong><small>Cohlytics will provide lightweight learning management, including programs, cohorts, groups, sessions, attendance, progress, analytics, and AI risk insights.</small></span></label><label className={`onboarding-choice ${usageMode === 'has_lms' ? 'selected' : ''}`}><input type="radio" name="usage_mode" checked={usageMode === 'has_lms'} onChange={() => setUsageMode('has_lms')} /><span><strong>We already have an LMS</strong><small>Use Cohlytics as an intelligence layer for attendance, engagement, progress, cohort insights, and AI learner risk prediction.</small></span></label></div><div className="d-flex gap-2 mt-3"><button className="btn btn-outline-secondary flex-fill" onClick={() => setStep(1)}>Back</button><button className="btn btn-dark flex-fill" onClick={() => setStep(3)}>Continue</button></div></>}
+    {step === 3 && <><h2>Tell us about your organization</h2><p className="muted">We’ll use this to recommend a plan that fits your team.</p><form onSubmit={getRecommendation}><label className="form-label">Organization type<select className="form-select" name="organization_type" defaultValue={details.organization_type}><option value="bootcamp">Bootcamp</option><option value="university">University</option><option value="ngo">NGO</option><option value="corporate">Corporate training</option><option value="professional_training">Professional training</option></select></label><div className="form-row"><Field label="Learners" name="estimated_learners" type="number" min="0" defaultValue={details.estimated_learners} required /><Field label="Trainers" name="estimated_trainers" type="number" min="0" defaultValue={details.estimated_trainers} required /></div><div className="form-row"><Field label="Programs" name="estimated_programs" type="number" min="0" defaultValue={details.estimated_programs} required /><Field label="Active cohorts" name="estimated_cohorts" type="number" min="0" defaultValue={details.estimated_cohorts} required /></div><div className="d-flex gap-2 mt-3"><button type="button" className="btn btn-outline-secondary flex-fill" onClick={() => setStep(2)}>Back</button><button className="btn btn-dark flex-fill" disabled={busy}>{busy ? 'Recommending…' : 'Recommend a plan'}</button></div></form></>}
+    {step === 4 && <><h2>Your recommended plan</h2><p className="muted">{recommendation ? `Based on ${details.estimated_learners} learners, ${details.estimated_trainers} trainers, and ${details.estimated_cohorts} active cohorts, we recommend ${pretty(recommendation.plan)} (${recommendation.estimated_price}).` : 'Compare the available plans and choose what works for your organization.'}</p><div className="onboarding-plan-list">{plans.map((plan) => <label key={plan.id} className={`onboarding-plan ${selectedPlan === plan.id ? 'selected' : ''}`}><input type="radio" name="selected_plan" checked={selectedPlan === plan.id} onChange={() => setSelectedPlan(plan.id)} /><span><strong>{plan.name}</strong><small>{plan.price}</small><ul>{plan.features.map((feature) => <li key={feature}>{feature}</li>)}</ul></span>{recommendation?.plan === plan.id && <em>Recommended</em>}</label>)}</div><div className="d-flex gap-2 mt-3"><button className="btn btn-outline-secondary flex-fill" onClick={() => setStep(3)}>Back</button><button className="btn btn-dark flex-fill" disabled={busy} onClick={finish}>{busy ? 'Saving setup…' : 'Continue to dashboard'}</button></div><p className="small text-secondary mt-3 mb-0">Plans start on a trial. Subscription checkout can be connected when billing is enabled.</p></>}
+  </div></div>
+}
+
+function OverviewPage() {
+  const [data, setData] = useState(null); const [error, setError] = useState(''); const [busy, setBusy] = useState(true)
+  async function load(showLoading = true) { if (showLoading) setBusy(true); try { const res = await analyticsApi.overview(); setData(res.data); setError('') } catch (err) { setError(extractErrorMessage(err)) } finally { setBusy(false) } }
+  useEffect(() => { let active = true; analyticsApi.overview().then((res) => { if (active) { setData(res.data); setError('') } }).catch((err) => active && setError(extractErrorMessage(err))).finally(() => active && setBusy(false)); return () => { active = false } }, [])
+  const stats = data || {}
+  return <div className="page-content"><PageHeading eyebrow="YOUR LEARNING AT A GLANCE" title="Overview" subtitle="A real time snapshot of your programs and learner engagement." action={<button className="btn btn-outline-secondary btn-sm" onClick={load}><i className="bi bi-arrow-clockwise me-1" /> Refresh</button>} />
+    {error && <ErrorNotice message={error} onRetry={load} />}{busy && !data ? <LoadingBlock /> : <><div className="metric-grid"><Metric icon="bi-journal-bookmark" label="Programs" value={stats.total_programs ?? 0} tone="blue" foot="Across your organization" /><Metric icon="bi-people" label="Active cohorts" value={`${stats.active_cohorts ?? 0}`} detail={`of ${stats.total_cohorts ?? 0}`} tone="teal" foot="Currently running" /><Metric icon="bi-person-check" label="Learners" value={stats.total_learners ?? 0} tone="violet" foot="Across all cohorts" /><Metric icon="bi-speedometer2" label="Completion" value={`${Math.round(stats.completion_rate || 0)}%`} tone="amber" foot={`${stats.total_sessions ?? 0} sessions recorded`} /></div>
+    <div className="content-grid"><section className="panel cohort-panel"><div className="panel-heading"><div><h3>Cohort performance</h3><p>Engagement and progress by cohort</p></div><NavLink className="text-link" to="/cohorts">All cohorts <i className="bi bi-arrow-right" /></NavLink></div>{(stats.cohort_summaries || []).length ? <div className="table-responsive"><table className="table cohort-table align-middle"><thead><tr><th>COHORT</th><th>LEARNERS</th><th>ATTENDANCE</th><th>PROGRESS</th><th>RISK</th></tr></thead><tbody>{stats.cohort_summaries.map((c) => <tr key={c.cohort_id}><td><strong>{c.cohort_name}</strong><small>{c.program_name}</small></td><td>{c.learners_count}</td><td><Progress value={c.avg_attendance_rate} /></td><td><Progress value={c.avg_overall_progress} color="violet" /></td><td><span className={`risk-pill ${c.high_risk_count ? 'high' : 'low'}`}>{c.high_risk_count} high</span></td></tr>)}</tbody></table></div> : <EmptyState icon="bi-people" title="Your cohorts will show up here" text="Create a program and cohort to start tracking learner engagement." action={<NavLink className="btn btn-dark btn-sm" to="/cohorts">Set up a cohort</NavLink>} />}</section>
+      <section className="panel insight-panel"><div className="panel-heading"><div><h3>Engagement pulse</h3><p>Organization wide indicators</p></div><span className="pulse-icon"><i className="bi bi-activity" /></span></div><div className="pulse-score"><strong>{Math.round(stats.avg_attendance_rate || 0)}<small>%</small></strong><span>average attendance</span></div><div className="pulse-track"><span style={{ width: `${Math.min(100, stats.avg_attendance_rate || 0)}%` }} /></div><div className="pulse-facts"><div><span>Average participation</span><strong>{stats.avg_participation == null ? '—' : `${Math.round(stats.avg_participation)}%`}</strong></div><div><span>Learners at high risk</span><strong className={stats.high_risk_learners_count ? 'text-danger' : ''}>{stats.high_risk_learners_count ?? 0}</strong></div></div><NavLink className="btn btn-soft w-100" to="/analytics">Explore analytics <i className="bi bi-arrow-right ms-1" /></NavLink></section></div></>}</div>
+}
+
+function CohortsPage() {
+  const [programs, setPrograms] = useState([]); const [cohorts, setCohorts] = useState([]); const [groups, setGroups] = useState([]); const [busy, setBusy] = useState(true); const [error, setError] = useState(''); const [modal, setModal] = useState('')
+  const { activeRole } = useAuth()
+  async function load(showLoading = true) { if (showLoading) setBusy(true); try { const [p, c, g] = await Promise.all([cohortsApi.listPrograms(), cohortsApi.listCohorts(), cohortsApi.listGroups()]); setPrograms(asList(p.data)); setCohorts(asList(c.data)); setGroups(asList(g.data)); setError('') } catch (err) { setError(extractErrorMessage(err)) } finally { setBusy(false) } }
+  useEffect(() => { void Promise.resolve().then(load) }, [])
+  return <div className="page-content"><PageHeading eyebrow="PROGRAM MANAGEMENT" title="Programs, cohorts & groups" subtitle={activeRole === 'admin' ? "Organize learning areas and assign trainers to the programs, cohorts, or groups they support." : "Your assigned programs, cohorts, and learning groups."} action={activeRole === 'admin' ? <div className="d-flex gap-2"><button className="btn btn-outline-secondary" onClick={() => setModal('program')}>Program</button><button className="btn btn-dark" onClick={() => setModal('cohort')} disabled={!programs.length}>New cohort</button></div> : <button className="btn btn-dark" onClick={() => setModal('group')} disabled={!cohorts.length}>Create group</button>} />{error && <ErrorNotice message={error} onRetry={load} />}{busy ? <LoadingBlock /> : <><div className="mini-summary"><div><span>Programs</span><strong>{programs.length}</strong></div><div><span>Cohorts</span><strong>{cohorts.length}</strong></div><div><span>Groups</span><strong>{groups.length}</strong></div></div><section className="panel listing-panel"><div className="panel-heading"><div><h3>Your cohorts</h3><p>Intakes and program status</p></div>{activeRole === 'trainer' && <button className="btn btn-sm btn-outline-primary" onClick={() => setModal('group')} disabled={!cohorts.length}>Create group</button>}</div>{cohorts.length ? <div className="table-responsive"><table className="table align-middle data-table"><thead><tr><th>COHORT</th><th>PROGRAM</th><th>STATUS</th><th>GROUPS</th><th>DATES</th></tr></thead><tbody>{cohorts.map((c) => <tr key={c.id}><td><strong>{c.name}</strong></td><td>{c.program_name || programs.find((p) => p.id === c.program)?.name || '—'}</td><td><span className={`status-badge ${c.status}`}>{pretty(c.status)}</span></td><td>{groups.filter((g) => g.cohort === c.id).map((g) => <NavLink className="me-2" key={g.id} to={`/group-analytics/${g.id}`} title={g.code}>{g.name} <small>({g.code})</small></NavLink>) || '—'}</td><td>{dateRange(c.start_date, c.end_date)}</td></tr>)}</tbody></table></div> : <EmptyState icon="bi-collection" title="No cohorts yet" text="Create a program, then add your first cohort." />}</section><section className="program-cards">{programs.map((p) => <article className="program-card" key={p.id}><div className="program-icon"><i className="bi bi-journal-text" /></div><div><strong>{p.name}</strong><p>{p.description || 'Learning program'}</p><span>{cohorts.filter((c) => c.program === p.id).length} cohorts</span></div></article>)}</section></>}{(activeRole === 'admin' || activeRole === 'trainer') && modal && <CreateModal kind={modal} programs={modal === 'group' ? cohorts : programs} onClose={() => setModal('')} onCreated={load} />}</div>
+}
+
+function TrainerHome() {
+  const [sessions, setSessions] = useState([]); const [data, setData] = useState(null); const [unread, setUnread] = useState(0); const [error, setError] = useState('')
+  useEffect(() => {
+    Promise.all([cohortsApi.listSessions(), analyticsApi.overview(), notificationsApi.unreadCount()]).then(([sessionResponse, analyticsResponse, notificationsResponse]) => {
+      setSessions(asList(sessionResponse.data).filter((session) => session.is_published))
+      setData(analyticsResponse.data)
+      setUnread(notificationsResponse.data.unread_count || 0)
+    }).catch((err) => setError(extractErrorMessage(err)))
+  }, [])
+  const today = new Date().toISOString().slice(0, 10)
+  const todaysSessions = sessions.filter((session) => session.session_date === today)
+  const upcomingSessions = sessions.filter((session) => session.session_date > today).slice(0, 5)
+  const highRisk = data?.cohort_summaries?.reduce((total, cohort) => total + (cohort.high_risk_count || 0), 0) || 0
+  return <div className="page-content"><PageHeading eyebrow="TRAINER WORKSPACE" title="Your teaching day" subtitle="Assigned cohorts, scheduled sessions, and learner support signals." action={<NavLink className="btn btn-dark" to="/sessions">Manage sessions</NavLink>} />{error && <ErrorNotice message={error} />}<div className="metric-grid"><Metric icon="bi-calendar-check" label="Today's sessions" value={todaysSessions.length} tone="teal" foot="Published sessions assigned to you" /><Metric icon="bi-calendar3" label="Upcoming sessions" value={upcomingSessions.length} tone="blue" foot="Next scheduled sessions" /><Metric icon="bi-exclamation-triangle" label="High risk learners" value={highRisk} tone="amber" foot="Across your assigned cohorts" /><Metric icon="bi-bell" label="Notifications" value={unread} tone="violet" foot="Unread updates" /></div><div className="content-grid mt-4"><section className="panel listing-panel"><div className="panel-heading"><div><h3>Today's sessions</h3><p>Open attendance during the configured window.</p></div></div>{todaysSessions.length ? todaysSessions.map((session) => <div className="workspace-choice" key={session.id}><span><strong>{session.title}</strong><small>{session.cohort_name} · {session.start_time}–{session.end_time}</small></span><NavLink className="btn btn-sm btn-outline-primary" to="/sessions">Open</NavLink></div>) : <EmptyState icon="bi-calendar-check" title="No sessions today" text="Your scheduled sessions will appear here." />}</section><section className="panel listing-panel"><div className="panel-heading"><div><h3>Coming up</h3><p>Your next published sessions.</p></div></div>{upcomingSessions.length ? upcomingSessions.map((session) => <div className="workspace-choice" key={session.id}><span><strong>{session.title}</strong><small>{prettyDate(session.session_date)} · {session.cohort_name}</small></span></div>) : <EmptyState icon="bi-calendar3" title="Nothing scheduled next" text="Create a session for one of your assigned cohorts." />}</section></div><section className="panel insight-panel mt-4"><div className="panel-heading"><div><h3>Learner support</h3><p>Review progress and risk signals for your assigned cohorts.</p></div><span className="pulse-icon"><i className="bi bi-heart-pulse" /></span></div><div className="pulse-facts"><div><span>High risk learners</span><strong>{highRisk}</strong></div><NavLink className="btn btn-soft" to="/analytics">Review learner insights <i className="bi bi-arrow-right ms-1" /></NavLink></div></section></div>
+}
+
+function SessionsPage() {
+  const [sessions, setSessions] = useState([]); const [cohorts, setCohorts] = useState([]); const [busy, setBusy] = useState(true); const [error, setError] = useState(''); const [modal, setModal] = useState(false); const [attendanceSession, setAttendanceSession] = useState(null)
+  async function load(showLoading = true) { if (showLoading) setBusy(true); try { const [s, c] = await Promise.all([cohortsApi.listSessions(), cohortsApi.listCohorts()]); setSessions(asList(s.data)); setCohorts(asList(c.data)); setError('') } catch (err) { setError(extractErrorMessage(err)) } finally { setBusy(false) } }
+  useEffect(() => { let active = true; Promise.all([cohortsApi.listSessions(), cohortsApi.listCohorts()]).then(([s, c]) => { if (active) { setSessions(asList(s.data)); setCohorts(asList(c.data)); setError('') } }).catch((err) => active && setError(extractErrorMessage(err))).finally(() => active && setBusy(false)); return () => { active = false } }, [])
+  const { activeRole } = useAuth()
+  async function act(session, action) { try { await cohortsApi[ action ](session.id); await load(false) } catch (err) { setError(extractErrorMessage(err)) } }
+  async function checkIn(id) { try { await attendanceApi.checkIn(id); setError('Attendance recorded.'); } catch (err) { setError(extractErrorMessage(err)) } }
+  return <div className="page-content"><PageHeading eyebrow="DELIVERY & PARTICIPATION" title={activeRole === 'learner' ? 'My sessions' : 'Sessions'} subtitle={activeRole === 'learner' ? 'See your timetable, verify attendance, and join your learning sessions.' : 'Trainers publish sessions, manage the attendance window, and review check-ins.'} action={activeRole === 'trainer' && <button className="btn btn-dark" onClick={() => setModal(true)} disabled={!cohorts.length}><i className="bi bi-plus-lg me-1" /> Create session</button>} />{error && <ErrorNotice message={error} onRetry={load} />}{busy ? <LoadingBlock /> : <section className="panel listing-panel"><div className="panel-heading"><div><h3>Session schedule</h3><p>Upcoming and completed learning activities</p></div><span className="subtle-count">{sessions.length} sessions</span></div>{sessions.length ? <div className="table-responsive"><table className="table align-middle data-table"><thead><tr><th>SESSION</th><th>COHORT</th><th>DATE & TIME</th><th>STATUS</th><th>Actions</th></tr></thead><tbody>{sessions.map((s) => <tr key={s.id}><td><strong>{s.title}</strong><small>{s.trainer_detail?.first_name || s.trainer_detail?.email || 'Trainer'}</small></td><td>{s.cohort_name || cohorts.find((c) => c.id === s.cohort)?.name || '—'}</td><td>{prettyDate(s.session_date)} <small>{s.start_time || ''}–{s.end_time || ''}</small></td><td><span className={`status-badge ${s.status}`}>{pretty(s.status)}</span></td><td className="d-flex gap-1 flex-wrap">{activeRole === 'trainer' && !s.is_published && <button className="btn btn-sm btn-outline-primary" onClick={() => act(s, 'publishSession')}>Publish</button>}{activeRole === 'trainer' && s.is_published && !s.attendance_closed_at && <button className="btn btn-sm btn-outline-primary" onClick={() => act(s, s.attendance_opened_at ? 'closeAttendance' : 'openAttendance')}>{s.attendance_opened_at ? 'Close attendance' : 'Open attendance'}</button>}{activeRole === 'trainer' && s.is_published && <button className="btn btn-sm btn-outline-secondary" onClick={() => setAttendanceSession(s)}>Attendance</button>}{activeRole === 'learner' && s.is_published && <><button className="btn btn-sm btn-outline-primary" onClick={() => checkIn(s.id)}>Verify attendance</button>{s.meeting_link && <a className="btn btn-sm btn-dark" href={s.meeting_link} target="_blank" rel="noreferrer">Join</a>}</>}</td></tr>)}</tbody></table></div> : <EmptyState icon="bi-calendar3" title="No sessions scheduled" text="Your sessions will appear here when your trainer publishes them." />}</section>}{modal && <CreateModal kind="session" programs={cohorts} onClose={() => setModal(false)} onCreated={load} />}{attendanceSession && <AttendancePanel session={attendanceSession} onClose={() => setAttendanceSession(null)} />}</div>
+}
+
+function AttendancePanel({ session, onClose }) {
+  const [records, setRecords] = useState([]); const [error, setError] = useState(''); const [busy, setBusy] = useState(true)
+  const load = useCallback(async () => { setBusy(true); try { setRecords(asList((await attendanceApi.list({ session: session.id })).data)); setError('') } catch (err) { setError(extractErrorMessage(err)) } finally { setBusy(false) } }, [session.id])
+  useEffect(() => {
+    let active = true
+    attendanceApi.list({ session: session.id }).then((response) => { if (active) setRecords(asList(response.data)) }).catch((err) => active && setError(extractErrorMessage(err))).finally(() => active && setBusy(false))
+    return () => { active = false }
+  }, [session.id])
+  async function verify(record) { try { await attendanceApi.verify(record.id, { status: record.status, participation_score: record.participation_score }); await load() } catch (err) { setError(extractErrorMessage(err)) } }
+  return <div className="modal-backdrop-custom" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><div className="modal-card modal-wide" role="dialog" aria-modal="true" aria-labelledby="attendance-title"><div className="modal-heading"><div><span className="eyebrow">ATTENDANCE HISTORY</span><h2 id="attendance-title">{session.title}</h2></div><button className="icon-button" aria-label="Close" onClick={onClose}><i className="bi bi-x-lg" /></button></div>{error && <ErrorNotice message={error} onRetry={load} />}{busy ? <LoadingBlock /> : records.length ? <div className="table-responsive"><table className="table align-middle data-table"><thead><tr><th>LEARNER</th><th>STATUS</th><th>CHECKED IN</th><th>PARTICIPATION</th><th></th></tr></thead><tbody>{records.map((record) => <tr key={record.id}><td>{displayName(record.learner_detail)}<small>{record.learner_detail?.email}</small></td><td>{pretty(record.status)}{record.is_verified ? ' · Verified' : ''}</td><td>{record.checked_in_at ? new Date(record.checked_in_at).toLocaleString() : '—'}</td><td>{record.participation_score ?? '—'}</td><td>{!record.is_verified && <button className="btn btn-sm btn-outline-primary" onClick={() => verify(record)}>Verify</button>}</td></tr>)}</tbody></table></div> : <EmptyState icon="bi-person-check" title="No check-ins yet" text="Learner check-ins will appear here during the attendance window." />}<div className="modal-actions"><button className="btn btn-outline-secondary" onClick={onClose}>Close</button></div></div></div>
+}
+
+function LearnerHome() {
+  const [sessions, setSessions] = useState([]); const [progress, setProgress] = useState([]); const [announcements, setAnnouncements] = useState([]); const [cohorts, setCohorts] = useState([]); const [groups, setGroups] = useState([]); const [error, setError] = useState('')
+  useEffect(() => { Promise.all([cohortsApi.listSessions(), attendanceApi.progressRecords(), notificationsApi.listAnnouncements(), cohortsApi.listCohorts(), cohortsApi.listGroups()]).then(([s,p,a,c,g]) => { setSessions(asList(s.data)); setProgress(asList(p.data)); setAnnouncements(asList(a.data)); setCohorts(asList(c.data)); setGroups(asList(g.data)) }).catch((e) => setError(extractErrorMessage(e))) }, [])
+  const row = progress.length ? { attendance_rate: progress.reduce((sum, item) => sum + item.attendance_rate, 0) / progress.length, overall_progress: progress.reduce((sum, item) => sum + item.overall_progress, 0) / progress.length, engagement_score: progress.reduce((sum, item) => sum + item.engagement_score, 0) / progress.length, sessions_attended: progress.reduce((sum, item) => sum + item.sessions_attended, 0) } : {}
+  return <div className="page-content"><PageHeading eyebrow="YOUR LEARNING" title="My learning" subtitle="Your cohort, group, sessions, progress, and organization updates." />{error && <ErrorNotice message={error} />}<div className="metric-grid"><Metric icon="bi-calendar-check" label="Attendance" value={`${Math.round(row.attendance_rate || 0)}%`} tone="teal" foot={`${row.sessions_attended || 0} sessions attended`} /><Metric icon="bi-speedometer2" label="Progress" value={`${Math.round(row.overall_progress || 0)}%`} tone="violet" foot="Attendance, participation, and milestones" /><Metric icon="bi-activity" label="Engagement" value={`${Math.round(row.engagement_score || 0)}%`} tone="blue" foot="Based on participation" /></div><section className="panel listing-panel mt-4"><div className="panel-heading"><div><h3>My cohorts and groups</h3><p>Your current learning areas.</p></div></div>{cohorts.map((cohort) => <div className="workspace-choice" key={cohort.id}><span><strong>{cohort.program_name} · {cohort.name}</strong><small>{groups.filter((group) => group.cohort === cohort.id).map((group) => `${group.name} (${group.code})`).join(', ') || 'No group assigned'}</small></span></div>)}</section><section className="panel listing-panel mt-4"><div className="panel-heading"><div><h3>Upcoming and recent sessions</h3><p>Verify attendance during the configured window, then use the meeting link to join.</p></div></div>{sessions.map((s) => <div className="workspace-choice" key={s.id}><span><strong>{s.title}</strong><small>{prettyDate(s.session_date)} · {s.start_time || ''}</small></span>{s.meeting_link && <a className="btn btn-sm btn-dark" href={s.meeting_link} target="_blank" rel="noreferrer">Join</a>}</div>)}</section><section className="panel listing-panel mt-4"><div className="panel-heading"><div><h3>Announcements</h3><p>Updates from your organization</p></div></div>{announcements.map((a) => <article className="p-3 border-bottom" key={a.id}><strong>{a.title}</strong><p className="mb-0 mt-1">{a.message}</p></article>)}</section></div>
+}
+
+function PeoplePage() {
+  const { activeRole } = useAuth()
+  const [members, setMembers] = useState([]); const [enrollments, setEnrollments] = useState([]); const [invitations, setInvitations] = useState([]); const [cohorts, setCohorts] = useState([]); const [groups, setGroups] = useState([]); const [selectedCohort, setSelectedCohort] = useState(''); const [error, setError] = useState(''); const [success, setSuccess] = useState(''); const [busy, setBusy] = useState(false)
+  const load = useCallback(async () => {
+    try {
+      const [cohortResponse, groupResponse] = await Promise.all([cohortsApi.listCohorts(), cohortsApi.listGroups()])
+      setCohorts(asList(cohortResponse.data)); setGroups(asList(groupResponse.data))
+      setSelectedCohort((current) => current || String(asList(cohortResponse.data)[0]?.id || ''))
+      setInvitations(asList((await authApi.listInvitations()).data))
+      if (activeRole === 'admin') setMembers(asList((await orgsApi.listMembers()).data).filter((member) => member.role === 'trainer'))
+      else setEnrollments(asList((await cohortsApi.listEnrollments()).data))
+      setError('')
+    } catch (err) { setError(extractErrorMessage(err)) }
+  }, [activeRole])
+  useEffect(() => {
+    let active = true
+    Promise.all([cohortsApi.listCohorts(), cohortsApi.listGroups(), authApi.listInvitations(), activeRole === 'admin' ? orgsApi.listMembers() : cohortsApi.listEnrollments()]).then(([cohortResponse, groupResponse, invitationResponse, peopleResponse]) => {
+      if (!active) return
+      const cohortRows = asList(cohortResponse.data)
+      setCohorts(cohortRows); setGroups(asList(groupResponse.data)); setInvitations(asList(invitationResponse.data))
+      setSelectedCohort((current) => current || String(cohortRows[0]?.id || ''))
+      if (activeRole === 'admin') setMembers(asList(peopleResponse.data).filter((member) => member.role === 'trainer'))
+      else setEnrollments(asList(peopleResponse.data))
+      setError('')
+    }).catch((err) => active && setError(extractErrorMessage(err)))
+    return () => { active = false }
+  }, [activeRole])
+  async function invite(e) {
+    e.preventDefault(); setBusy(true); setError(''); setSuccess('')
+    const formElement = e.currentTarget
+    const form = Object.fromEntries(new FormData(formElement).entries())
+    const payload = { email: form.email, first_name: form.first_name, last_name: form.last_name, cohort: Number(form.cohort) || null, group: Number(form.group) || null }
+    try { await authApi.createInvitation(payload); formElement.reset(); setSuccess('Invitation sent. The recipient can create a password using the link in their email.'); await load() }
+    catch (err) { setError(extractErrorMessage(err)) } finally { setBusy(false) }
+  }
+  const roleLabel = activeRole === 'admin' ? 'trainer' : 'learner'
+  return <div className="page-content"><PageHeading eyebrow={activeRole === 'admin' ? 'TRAINER ACCESS' : 'LEARNER MANAGEMENT'} title={activeRole === 'admin' ? 'Invite trainers' : 'Learners'} subtitle={activeRole === 'admin' ? 'Invite trainers and assign them to a cohort. They will set their password from the invitation email.' : 'Invite learners into your assigned cohort or group.'} />{error && <ErrorNotice message={error} />}{success && <div className="alert alert-success">{success}</div>}<section className="panel p-4 mb-4"><h3>Invite a {roleLabel}</h3><form className="row g-2 align-items-end" onSubmit={invite}><div className="col-md-3"><Field label="Email" name="email" type="email" required /></div><div className="col-md-2"><Field label="First name" name="first_name" /></div><div className="col-md-2"><Field label="Last name" name="last_name" /></div><div className="col-md-3"><label className="form-label">Cohort<select className="form-select" name="cohort" value={selectedCohort} onChange={(event) => setSelectedCohort(event.target.value)} required>{cohorts.map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}</select></label></div>{activeRole === 'trainer' && <div className="col-md-2"><label className="form-label">Group<select className="form-select" name="group" required><option value="">Select a group</option>{groups.filter((group) => String(group.cohort) === selectedCohort).map((group) => <option key={group.id} value={group.id}>{group.name} · {group.code}</option>)}</select></label></div>}<div className="col-md-2"><button className="btn btn-dark" disabled={busy || !cohorts.length || (activeRole === 'trainer' && !groups.some((group) => String(group.cohort) === selectedCohort))}>{busy ? 'Sending…' : 'Send invitation'}</button></div></form></section>{invitations.length > 0 && <section className="panel listing-panel mb-4"><div className="panel-heading"><div><h3>Pending invitations</h3><p>Invitation links expire after seven days.</p></div></div>{invitations.map((invitation) => <div className="workspace-choice" key={invitation.id}><span><strong>{invitation.email}</strong><small>{invitation.cohort_name || 'Program assignment'}{invitation.group_name ? ` · ${invitation.group_name}` : ''} · Expires {new Date(invitation.expires_at).toLocaleDateString()}</small></span><span className="status-badge">{pretty(invitation.status)}</span></div>)}</section>}<section className="panel listing-panel"><div className="panel-heading"><div><h3>{activeRole === 'admin' ? 'Trainers' : 'Learners in your assigned areas'}</h3><p>{activeRole === 'admin' ? 'Trainer access is scoped through assigned programs and cohorts.' : 'Learners are scoped to your assigned cohorts and groups.'}</p></div></div>{activeRole === 'admin' ? <div className="table-responsive"><table className="table align-middle data-table"><thead><tr><th>NAME</th><th>EMAIL</th><th>STATUS</th></tr></thead><tbody>{members.map((member) => <tr key={member.id}><td>{displayName(member.user)}</td><td>{member.user?.email}</td><td>{member.is_active ? 'Active' : 'Inactive'}</td></tr>)}</tbody></table></div> : <div className="table-responsive"><table className="table align-middle data-table"><thead><tr><th>LEARNER</th><th>EMAIL</th><th>COHORT</th><th>GROUP</th><th>STATUS</th></tr></thead><tbody>{enrollments.map((enrollment) => <tr key={enrollment.id}><td>{displayName(enrollment.learner_detail)}</td><td>{enrollment.learner_detail?.email}</td><td>{enrollment.cohort_name}</td><td>{enrollment.group_name || '—'}</td><td>{pretty(enrollment.status)}</td></tr>)}</tbody></table></div>}</section></div>
+}
+
+function SubscriptionPage() {
+  const [subscription, setSubscription] = useState(null); const [error, setError] = useState('')
+  useEffect(() => { orgsApi.subscription().then((r) => setSubscription(r.data)).catch((e) => setError(extractErrorMessage(e))) }, [])
+  return <div className="page-content"><PageHeading eyebrow="PLAN & BILLING" title="Subscription" subtitle="Review your current Cohlytics plan and enabled services." />{error && <ErrorNotice message={error} />}<section className="panel p-4"><h2>{pretty(subscription?.plan || 'Loading')}</h2><p>{pretty(subscription?.payment_status || '')} · Billing checkout is not connected yet.</p><h4>Enabled services</h4>{Object.entries(subscription?.enabled_modules || {}).map(([key, value]) => <div key={key} className="d-flex justify-content-between border-bottom py-2"><span>{pretty(key)}</span><strong>{value ? 'Included' : 'Not included'}</strong></div>)}</section></div>
+}
+
+function GroupAnalyticsPage() {
+  const { groupId } = useParams()
+  const [data, setData] = useState(null); const [error, setError] = useState('')
+  const load = useCallback(async () => { try { setData((await analyticsApi.groupDetail(groupId)).data); setError('') } catch (err) { setError(extractErrorMessage(err)) } }, [groupId])
+  useEffect(() => {
+    let active = true
+    analyticsApi.groupDetail(groupId).then((response) => { if (active) { setData(response.data); setError('') } }).catch((err) => active && setError(extractErrorMessage(err)))
+    return () => { active = false }
+  }, [groupId])
+  async function followUp(learner) { try { await analyticsApi.createIntervention({ cohort: data.group.cohort_id, learner: learner.learner_id, notes: 'Follow up after group risk alert.' }); setError('Follow-up recorded.') } catch (err) { setError(extractErrorMessage(err)) } }
+  if (!data && !error) return <LoadingBlock />
+  const summary = data?.summary || {}
+  return <div className="page-content"><PageHeading eyebrow="GROUP PERFORMANCE" title={data?.group.name || 'Group analytics'} subtitle={`${data?.group.program_name || ''} · ${data?.group.cohort_name || ''} · Code ${data?.group.code || ''}`} action={<NavLink className="btn btn-outline-secondary" to="/cohorts">Back to cohorts</NavLink>} />{error && <ErrorNotice message={error} onRetry={load} />}{data && <><div className="metric-grid"><Metric icon="bi-people" label="Learners" value={summary.learners_total} tone="blue" foot="In this group" /><Metric icon="bi-calendar-check" label="Attendance" value={`${Math.round(summary.avg_attendance_rate || 0)}%`} tone="teal" foot="Group average" /><Metric icon="bi-speedometer2" label="Progress" value={`${Math.round(summary.avg_overall_progress || 0)}%`} tone="violet" foot="Group average" /><Metric icon="bi-exclamation-triangle" label="High risk" value={summary.risk_summary?.HIGH || 0} tone="amber" foot="Learners to check in with" /></div><section className="panel listing-panel mt-4"><div className="panel-heading"><div><h3>Learner comparison</h3><p>Progress, attendance, engagement, and explainable risk signals.</p></div></div><div className="table-responsive"><table className="table align-middle data-table"><thead><tr><th>LEARNER</th><th>ATTENDANCE</th><th>PROGRESS</th><th>ENGAGEMENT</th><th>RISK</th><th>REASONS</th><th>RECOMMENDED ACTION</th><th></th></tr></thead><tbody>{data.learners.map((learner) => <tr key={learner.learner_id}><td><strong>{learner.learner_name}</strong><small>{learner.learner_email}</small></td><td>{Math.round(learner.attendance_rate)}%</td><td>{Math.round(learner.overall_progress)}%</td><td>{Math.round(learner.engagement_score)}%</td><td>{learner.risk ? <span className={`risk-pill ${learner.risk.risk_level.toLowerCase()}`}>{pretty(learner.risk.risk_level)} · {Math.round(learner.risk.risk_score)}%</span> : '—'}</td><td>{learner.risk?.indicators?.join(', ') || 'No current indicators'}</td><td>{learner.risk?.recommended_actions?.[0] || 'Continue regular check-ins'}</td><td>{learner.risk && learner.risk.risk_level !== 'LOW' && <button className="btn btn-sm btn-outline-primary" onClick={() => followUp(learner)}>Record follow-up</button>}</td></tr>)}</tbody></table></div></section><section className="panel listing-panel mt-4"><div className="panel-heading"><div><h3>Attendance trend</h3><p>Session participation for this group.</p></div></div>{data.attendance_trend.map((session) => <div className="workspace-choice" key={session.session_id}><span><strong>{session.title}</strong><small>{prettyDate(session.session_date)} · {session.attended}/{session.expected_learners} attended</small></span><Progress value={session.attendance_rate} /></div>)}</section></>}</div>
+}
+
+function AnalyticsPage() {
+  const [cohorts, setCohorts] = useState([]); const [selected, setSelected] = useState(''); const [detail, setDetail] = useState(null); const [risks, setRisks] = useState([]); const [interventions, setInterventions] = useState([]); const [busy, setBusy] = useState(true); const [error, setError] = useState(''); const [evaluating, setEvaluating] = useState(false)
+  useEffect(() => { cohortsApi.listCohorts().then((r) => { const list = asList(r.data); setCohorts(list); if (list.length) setSelected(String(list[0].id)); else setBusy(false) }).catch((e) => { setError(extractErrorMessage(e)); setBusy(false) }) }, [])
+  useEffect(() => { if (!selected) return; let alive = true; Promise.all([analyticsApi.cohortDetail(selected), analyticsApi.cohortRisk(selected), analyticsApi.listInterventions({ cohort: selected })]).then(([d, r, i]) => { if (alive) { setDetail(d.data); setRisks(asList(r.data)); setInterventions(asList(i.data)); setError('') } }).catch((e) => alive && setError(extractErrorMessage(e))).finally(() => alive && setBusy(false)); return () => { alive = false } }, [selected])
+  async function evaluate() { setEvaluating(true); setError(''); try { await analyticsApi.evaluateRisk(selected); const r = await analyticsApi.cohortRisk(selected); setRisks(asList(r.data)) } catch (e) { setError(extractErrorMessage(e)) } finally { setEvaluating(false) } }
+  async function followUp(risk) { try { await analyticsApi.createIntervention({ cohort: risk.cohort_id, learner: risk.learner_id, notes: 'Follow up after learner risk alert.' }); setInterventions(asList((await analyticsApi.listInterventions({ cohort: selected })).data)) } catch (e) { setError(extractErrorMessage(e)) } }
+  async function updateIntervention(id, status) { try { await analyticsApi.updateIntervention(id, { status }); setInterventions(asList((await analyticsApi.listInterventions({ cohort: selected })).data)) } catch (e) { setError(extractErrorMessage(e)) } }
+  const summary = detail?.summary || {}; const risksByLevel = useMemo(() => ({ HIGH: risks.filter((r) => r.risk_level === 'HIGH').length, MEDIUM: risks.filter((r) => r.risk_level === 'MEDIUM').length, LOW: risks.filter((r) => r.risk_level === 'LOW').length }), [risks])
+  return <div className="page-content"><PageHeading eyebrow="INSIGHTS & EARLY SUPPORT" title="Analytics & risk" subtitle="Understand cohort engagement and identify learners who may need a timely check in." action={<div className="d-flex gap-2">{cohorts.length > 0 && <select className="form-select cohort-picker" value={selected} onChange={(e) => { setBusy(true); setSelected(e.target.value) }}>{cohorts.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}<button className="btn btn-dark" onClick={evaluate} disabled={!selected || evaluating}>{evaluating ? 'Evaluating…' : <><i className="bi bi-stars me-1" /> Evaluate risk</>}</button></div>} />{error && <ErrorNotice message={error} />}{!cohorts.length && !busy ? <section className="panel"><EmptyState icon="bi-graph-up-arrow" title="Analytics will appear when you have a cohort" text="Create a cohort and start recording sessions to see engagement insights." /></section> : busy ? <LoadingBlock /> : <><div className="metric-grid analytics-metrics"><Metric icon="bi-people" label="Learners" value={summary.learners_total ?? 0} tone="blue" foot="Enrolled in this cohort" /><Metric icon="bi-calendar-check" label="Attendance" value={`${Math.round(summary.avg_attendance_rate || 0)}%`} tone="teal" foot={`${summary.sessions_completed ?? 0} sessions completed`} /><Metric icon="bi-speedometer2" label="Progress" value={`${Math.round(summary.avg_overall_progress || 0)}%`} tone="violet" foot="Average overall progress" /><Metric icon="bi-exclamation-triangle" label="High risk" value={risksByLevel.HIGH} tone="amber" foot="Learners to check in with" /></div><div className="risk-summary"><div><span className="risk-dot high-dot" /><strong>{risksByLevel.HIGH}</strong><small>High risk</small></div><div><span className="risk-dot medium-dot" /><strong>{risksByLevel.MEDIUM}</strong><small>Needs attention</small></div><div><span className="risk-dot low-dot" /><strong>{risksByLevel.LOW}</strong><small>On track</small></div><div className="risk-summary-note"><i className="bi bi-info-circle" /> Risk scores are decision support signals. Use them to guide a supportive conversation.</div></div><section className="panel listing-panel"><div className="panel-heading"><div><h3>Learner risk signals</h3><p>Recommended next steps based on engagement patterns</p></div><span className="subtle-count">{risks.length} learners</span></div>{risks.length ? <div className="table-responsive"><table className="table align-middle data-table"><thead><tr><th>LEARNER</th><th>RISK</th><th>SCORE</th><th>INDICATORS</th><th>RECOMMENDED ACTION</th><th>Follow-up</th></tr></thead><tbody>{risks.map((r) => <tr key={r.learner_id}><td><strong>{r.learner_name || r.learner_email}</strong><small>{r.learner_email}</small></td><td><span className={`risk-pill ${r.risk_level.toLowerCase()}`}>{pretty(r.risk_level)}</span></td><td><strong>{Math.round(r.risk_score)}%</strong></td><td>{(r.indicators || []).slice(0, 2).join(', ') || 'No strong warning signs'}</td><td>{r.recommended_actions?.[0] || 'Continue regular check-ins'}</td><td><button className="btn btn-sm btn-outline-primary" onClick={() => followUp(r)}>Create follow-up</button></td></tr>)}</tbody></table></div> : <EmptyState icon="bi-stars" title="No risk predictions yet" text="Run an evaluation to review current learner risk signals." action={<button className="btn btn-dark btn-sm" onClick={evaluate} disabled={evaluating}>Evaluate this cohort</button>} />}</section><section className="panel listing-panel mt-4"><div className="panel-heading"><div><h3>Intervention tracking</h3><p>Record contact and follow-up outcomes</p></div></div>{interventions.map((i) => <div className="workspace-choice" key={i.id}><span><strong>{i.learner_email}</strong><small>{pretty(i.status)} · {i.notes || 'No notes yet'}</small></span><div className="d-flex gap-2"><button className="btn btn-sm btn-outline-primary" onClick={() => updateIntervention(i.id, 'contacted')}>Mark contacted</button><button className="btn btn-sm btn-outline-success" onClick={() => updateIntervention(i.id, 'resolved')}>Resolve</button></div></div>)}</section></>}</div>
+}
+
+function CreateModal({ kind, programs, onClose, onCreated }) {
+  const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [availableGroups, setAvailableGroups] = useState([])
+  const [trainers, setTrainers] = useState([])
+  useEffect(() => { if (['program', 'cohort'].includes(kind)) void Promise.resolve().then(() => orgsApi.listMembers()).then((r) => setTrainers(asList(r.data).filter((m) => m.role === 'trainer'))) }, [kind])
+  const isProgram = kind === 'program'; const isCohort = kind === 'cohort'; const isGroup = kind === 'group'; const title = isProgram ? 'Create program' : isCohort ? 'Create cohort' : isGroup ? 'Create group' : 'Create session'
+  async function submit(e) { e.preventDefault(); setError(''); setBusy(true); const form = Object.fromEntries(new FormData(e.currentTarget).entries());
+    try { const trainerIds = Array.from(e.currentTarget.querySelector('[name="trainers"]')?.selectedOptions || []).map((option) => Number(option.value)); if (isProgram) await cohortsApi.createProgram({ ...form, trainers: trainerIds }); else if (isCohort) await cohortsApi.createCohort({ ...form, program: Number(form.program), trainers: trainerIds }); else if (isGroup) await cohortsApi.createGroup({ ...form, cohort: Number(form.cohort) }); else await cohortsApi.createSession({ ...form, cohort: Number(form.cohort), duration_minutes: form.start_time && form.end_time ? Math.max(1, Math.round((new Date(`2000-01-01T${form.end_time}`) - new Date(`2000-01-01T${form.start_time}`)) / 60000)) : 60, group: form.group ? Number(form.group) : null }); onCreated(); onClose() } catch (err) { setError(extractErrorMessage(err)) } finally { setBusy(false) }
+  }
+  async function selectCohort(e) { const id = e.target.value; if (!id) return setAvailableGroups([]); try { setAvailableGroups(asList((await cohortsApi.listGroups({ cohort: id })).data)) } catch { setAvailableGroups([]) } }
+  return <div className="modal-backdrop-custom" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}><div className="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div className="modal-heading"><div><span className="eyebrow">PROGRAM SETUP</span><h2 id="modal-title">{title}</h2></div><button className="icon-button" aria-label="Close" onClick={onClose}><i className="bi bi-x-lg" /></button></div>{error && <div className="alert alert-danger py-2">{error}</div>}<form onSubmit={submit} className="modal-form">
+    {isProgram && <><Field label="Program name" name="name" placeholder="e.g. Web Development" required /><Field label="Program code" name="code" placeholder="e.g. WEB-DEV" /><Field label="Description" name="description" placeholder="What will learners study?" /><TrainerSelect trainers={trainers} /></>}
+    {isCohort && <><Field label="Cohort name" name="name" placeholder="e.g. Cohort 6" required /><label className="form-label">Program<select className="form-select" name="program" required>{programs.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label className="form-label">Status<select className="form-select" name="status"><option value="planned">Planned</option><option value="active">Active</option><option value="completed">Completed</option></select></label><div className="form-row"><Field label="Start date" name="start_date" type="date" /><Field label="End date" name="end_date" type="date" /></div><TrainerSelect trainers={trainers} /></>}
+    {isGroup && <><Field label="Group name" name="name" required /><label className="form-label">Cohort<select className="form-select" name="cohort" required>{programs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label><Field label="Description" name="description" /><small className="text-secondary">A unique group code will be generated automatically.</small></>}
+    {!isProgram && !isCohort && <><Field label="Session title" name="title" placeholder="e.g. Introduction to React" required /><label className="form-label">Cohort<select className="form-select" name="cohort" onChange={selectCohort} required>{programs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label><label className="form-label">Group (optional)<select className="form-select" name="group"><option value="">Entire cohort</option>{availableGroups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></label><div className="form-row"><Field label="Date" name="session_date" type="date" required /><Field label="Start time" name="start_time" type="time" required /></div><Field label="End time" name="end_time" type="time" required /><Field label="Attendance opens" name="attendance_opens_at" type="datetime-local" required /><Field label="Attendance closes" name="attendance_closes_at" type="datetime-local" required /><label className="form-label">Meeting platform<select className="form-select" name="meeting_platform"><option value="zoom">Zoom</option><option value="google_meet">Google Meet</option><option value="in_person">In person</option><option value="other">Other</option></select></label><Field label="Meeting link" name="meeting_link" type="url" placeholder="https://…" /><Field label="Description" name="description" placeholder="Optional details for learners" /></>}
+    <div className="modal-actions"><button type="button" className="btn btn-outline-secondary" onClick={onClose}>Cancel</button><button className="btn btn-dark" disabled={busy}>{busy ? 'Saving…' : isProgram ? 'Create program' : isCohort ? 'Create cohort' : isGroup ? 'Create group' : 'Save draft session'}</button></div></form></div></div>
+}
+
+function TrainerSelect({ trainers }) { return <label className="form-label">Assign trainers<select className="form-select" name="trainers" multiple size={Math.min(4, Math.max(2, trainers.length))}>{trainers.map((m) => <option key={m.id} value={m.user.id}>{displayName(m.user)}</option>)}</select><small className="text-secondary">Use Ctrl/Cmd to select more than one.</small></label> }
+
+function PageHeading({ eyebrow, title, subtitle, action }) { return <div className="page-heading"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{subtitle}</p></div>{action && <div className="heading-action">{action}</div>}</div> }
+function Metric({ icon, label, value, detail, tone, foot }) { return <article className="metric-card"><div className="metric-top"><span>{label}</span><span className={`metric-icon ${tone}`}><i className={`bi ${icon}`} /></span></div><div className="metric-number">{value}<small>{detail}</small></div><div className="metric-foot"><span className="metric-foot-dot" />{foot}</div></article> }
+function Progress({ value = 0, color }) { return <div className="progress-cell"><span>{Math.round(value || 0)}%</span><div className="progress"><div className={`progress-bar ${color || ''}`} style={{ width: `${Math.min(100, Math.max(0, value || 0))}%` }} /></div></div> }
+function Field({ label, ...props }) { return <label className="form-label">{label}<input className="form-control" {...props} /></label> }
+function LoadingBlock() { return <div className="loading-block"><span className="spinner-border spinner-border-sm text-info" /> Loading your data…</div> }
+function ErrorNotice({ message, onRetry }) { return <div className="error-notice"><i className="bi bi-exclamation-circle" /><span>{message}</span>{onRetry && <button className="btn btn-sm btn-outline-danger ms-auto" onClick={onRetry}>Try again</button>}</div> }
+function EmptyState({ icon, title, text, action }) { return <div className="empty-state"><span className="empty-icon"><i className={`bi ${icon}`} /></span><h4>{title}</h4><p>{text}</p>{action}</div> }
+function initials(user) { return `${user?.first_name?.[0] || user?.username?.[0] || user?.email?.[0] || 'C'}${user?.last_name?.[0] || ''}`.toUpperCase() }
+function displayName(user) { return [user?.first_name, user?.last_name].filter(Boolean).join(' ') || user?.username || user?.email || 'User' }
+function asList(data) { return Array.isArray(data) ? data : data?.results || [] }
+function pretty(value = '') { return value.replaceAll('_', ' ').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()) }
+function prettyDate(date) { if (!date) return 'Date not set'; return new Date(`${date}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) }
+function dateRange(start, end) { if (!start && !end) return 'Dates not set'; return `${start ? prettyDate(start) : '—'} – ${end ? prettyDate(end) : '—'}` }
 
 export default App
