@@ -1,16 +1,34 @@
-# React + Vite
+# Cohlytics frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+The Cohlytics web application is built with React, Vite, React Router, Bootstrap, and Axios. It provides a public product landing page, organization sign in, cohort and session management, and learner engagement and risk dashboards for the MVP.
 
-Currently, two official plugins are available:
+## Run locally
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Install dependencies and start the Vite development server:
 
-## React Compiler
+```sh
+pnpm install
+pnpm dev
+```
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+By default, Vite proxies `/api` requests to `http://127.0.0.1:8000`. Start the Django API separately. To point the frontend at a different API base URL, create a `.env.local` file:
 
-## Expanding the ESLint configuration
+```env
+VITE_API_BASE_URL=http://127.0.0.1:8000/api/v1
+```
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+## Main screens
+
+- **Landing page** — product overview and links to sign in or create a workspace.
+- **Overview** — organization level program, cohort, enrollment, attendance, and risk summary.
+- **Programs & cohorts** — create programs and cohorts and review their status and dates.
+- **Sessions** — schedule learning sessions and review the session list.
+- **Analytics & risk** — inspect cohort engagement and learner risk indicators, and run a risk evaluation.
+
+Users sign in with an account provided by the Django API. Registration can also create the first organization when an organization name is supplied.
+
+## Production build
+
+```sh
+pnpm build
+```
