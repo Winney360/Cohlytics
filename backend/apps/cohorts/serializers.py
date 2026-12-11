@@ -45,6 +45,9 @@ class TenantSerializerMixin:
 
 
 class ProgramSerializer(TenantSerializerMixin, serializers.ModelSerializer):
+    trainers = serializers.PrimaryKeyRelatedField(many=True, queryset=User.objects.all(), required=False)
+    trainer_details = UserSummarySerializer(source="trainers", many=True, read_only=True)
+
     class Meta:
         model = Program
         fields = (
@@ -53,6 +56,8 @@ class ProgramSerializer(TenantSerializerMixin, serializers.ModelSerializer):
             "code",
             "description",
             "is_active",
+            "trainers",
+            "trainer_details",
             "created_at",
             "updated_at",
         )
@@ -67,6 +72,11 @@ class ProgramSerializer(TenantSerializerMixin, serializers.ModelSerializer):
                 "A program with this name already exists in this organization."
             )
         return value
+
+    def validate_trainers(self, trainers):
+        for trainer in trainers:
+            _require_org_role(trainer, self.active_organization, field_name="trainers", allowed_roles=(Membership.Role.TRAINER,))
+        return trainers
 
 
 class CohortSerializer(TenantSerializerMixin, serializers.ModelSerializer):
@@ -123,7 +133,7 @@ class CohortSerializer(TenantSerializerMixin, serializers.ModelSerializer):
                 trainer,
                 org,
                 field_name="trainers",
-                allowed_roles=(Membership.Role.ADMIN, Membership.Role.TRAINER),
+                allowed_roles=(Membership.Role.TRAINER,),
             )
 
         return attrs
@@ -131,6 +141,8 @@ class CohortSerializer(TenantSerializerMixin, serializers.ModelSerializer):
 
 class GroupSerializer(TenantSerializerMixin, serializers.ModelSerializer):
     cohort_name = serializers.CharField(source="cohort.name", read_only=True)
+    trainers = serializers.PrimaryKeyRelatedField(many=True, read_only=True)
+    trainer_details = UserSummarySerializer(source="trainers", many=True, read_only=True)
 
     class Meta:
         model = Group
@@ -139,11 +151,14 @@ class GroupSerializer(TenantSerializerMixin, serializers.ModelSerializer):
             "cohort",
             "cohort_name",
             "name",
+            "code",
             "description",
+            "trainers",
+            "trainer_details",
             "created_at",
             "updated_at",
         )
-        read_only_fields = ("id", "cohort_name", "created_at", "updated_at")
+        read_only_fields = ("id", "cohort_name", "code", "created_at", "updated_at")
 
     def validate(self, attrs: dict) -> dict:
         org = self.active_organization
@@ -151,6 +166,19 @@ class GroupSerializer(TenantSerializerMixin, serializers.ModelSerializer):
         name = attrs.get("name", getattr(self.instance, "name", None))
 
         _require_same_org(cohort, org, "cohort")
+
+        request = self.context.get("request")
+        if request and request.user.is_authenticated and cohort is not None:
+            membership = Membership.objects.filter(user=request.user, organization=org, is_active=True).first()
+            assigned_parent = cohort.trainers.filter(pk=request.user.pk).exists() or cohort.program.trainers.filter(pk=request.user.pk).exists()
+            assigned_group = self.instance is not None and self.instance.trainers.filter(pk=request.user.pk).exists()
+            if assigned_group and not assigned_parent and cohort.pk != self.instance.cohort_id:
+                raise serializers.ValidationError({"cohort": "A group can only be moved by a trainer assigned to both cohorts."})
+            if membership and membership.role == Membership.Role.TRAINER and not (assigned_parent or assigned_group):
+                raise serializers.ValidationError({"cohort": "You may create groups only inside a cohort assigned to you."})
+
+        for trainer in attrs.get("trainers", []):
+            _require_org_role(trainer, org, field_name="trainers", allowed_roles=(Membership.Role.TRAINER,))
 
         if cohort is not None and name is not None:
             dup_qs = Group.objects.filter(cohort=cohort, name=name)
@@ -216,6 +244,20 @@ class EnrollmentSerializer(TenantSerializerMixin, serializers.ModelSerializer):
                 allowed_roles=(Membership.Role.LEARNER,),
             )
 
+        request = self.context.get("request")
+        if request and request.user.is_authenticated:
+            membership = Membership.objects.filter(user=request.user, organization=org, is_active=True).first()
+            if membership and membership.role == Membership.Role.TRAINER:
+                if group is None:
+                    raise serializers.ValidationError({"group": "Select the learner's group."})
+                assigned = (
+                    cohort.trainers.filter(pk=request.user.pk).exists()
+                    or cohort.program.trainers.filter(pk=request.user.pk).exists()
+                    or (group is not None and group.trainers.filter(pk=request.user.pk).exists())
+                )
+                if not assigned:
+                    raise serializers.ValidationError({"cohort": "You may only enroll learners in an assigned cohort or group."})
+
         if cohort is not None and learner is not None:
             dup_qs = Enrollment.objects.filter(cohort=cohort, learner=learner)
             if self.instance is not None:
@@ -229,9 +271,11 @@ class EnrollmentSerializer(TenantSerializerMixin, serializers.ModelSerializer):
 
 
 class SessionSerializer(TenantSerializerMixin, serializers.ModelSerializer):
+    program_id = serializers.IntegerField(source="cohort.program_id", read_only=True)
     cohort_name = serializers.CharField(source="cohort.name", read_only=True)
     group_name = serializers.CharField(source="group.name", read_only=True, default=None)
     trainer_detail = UserSummarySerializer(source="trainer", read_only=True, default=None)
+    target_groups = serializers.PrimaryKeyRelatedField(many=True, queryset=Group.objects.all(), required=False)
 
     class Meta:
         model = Session
@@ -239,15 +283,25 @@ class SessionSerializer(TenantSerializerMixin, serializers.ModelSerializer):
             "id",
             "cohort",
             "cohort_name",
+            "program_id",
             "group",
             "group_name",
+            "target_groups",
             "trainer",
             "trainer_detail",
             "title",
             "description",
             "session_date",
             "start_time",
+            "end_time",
             "duration_minutes",
+            "meeting_platform",
+            "meeting_link",
+            "attendance_opens_at",
+            "attendance_closes_at",
+            "is_published",
+            "attendance_opened_at",
+            "attendance_closed_at",
             "status",
             "created_at",
             "updated_at",
@@ -257,6 +311,10 @@ class SessionSerializer(TenantSerializerMixin, serializers.ModelSerializer):
             "cohort_name",
             "group_name",
             "trainer_detail",
+            "trainer",
+            "is_published",
+            "attendance_opened_at",
+            "attendance_closed_at",
             "created_at",
             "updated_at",
         )
@@ -270,6 +328,7 @@ class SessionSerializer(TenantSerializerMixin, serializers.ModelSerializer):
         org = self.active_organization
         cohort = attrs.get("cohort", getattr(self.instance, "cohort", None))
         group = attrs.get("group", getattr(self.instance, "group", None))
+        target_groups = attrs.get("target_groups")
         trainer = attrs.get("trainer", getattr(self.instance, "trainer", None))
 
         _require_same_org(cohort, org, "cohort")
@@ -280,12 +339,39 @@ class SessionSerializer(TenantSerializerMixin, serializers.ModelSerializer):
                 {"group": "Selected group does not belong to the selected cohort."}
             )
 
+        if target_groups is not None:
+            for target_group in target_groups:
+                if target_group.organization_id != org.id or target_group.cohort_id != cohort.id:
+                    raise serializers.ValidationError({"target_groups": "Every target group must belong to the selected cohort."})
+
+        start_time = attrs.get("start_time", getattr(self.instance, "start_time", None))
+        end_time = attrs.get("end_time", getattr(self.instance, "end_time", None))
+        if start_time and end_time and end_time <= start_time:
+            raise serializers.ValidationError({"end_time": "End time must be after start time."})
+
+        attendance_opens = attrs.get("attendance_opens_at", getattr(self.instance, "attendance_opens_at", None))
+        attendance_closes = attrs.get("attendance_closes_at", getattr(self.instance, "attendance_closes_at", None))
+        if attendance_opens and attendance_closes and attendance_closes <= attendance_opens:
+            raise serializers.ValidationError({"attendance_closes_at": "Attendance must close after it opens."})
+
         if trainer is not None:
             _require_org_role(
                 trainer,
                 org,
                 field_name="trainer",
-                allowed_roles=(Membership.Role.ADMIN, Membership.Role.TRAINER),
+                allowed_roles=(Membership.Role.TRAINER,),
             )
+
+        request = self.context.get("request")
+        if request and request.user.is_authenticated:
+            has_area = (
+                cohort.trainers.filter(pk=request.user.pk).exists()
+                or cohort.program.trainers.filter(pk=request.user.pk).exists()
+                or (group is not None and group.trainers.filter(pk=request.user.pk).exists())
+            )
+            if target_groups is not None and any(g.trainers.filter(pk=request.user.pk).exists() for g in target_groups):
+                has_area = True
+            if not has_area:
+                raise serializers.ValidationError({"cohort": "You may only schedule sessions for an assigned cohort or group."})
 
         return attrs
