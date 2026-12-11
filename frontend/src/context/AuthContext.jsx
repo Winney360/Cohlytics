@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   clearSessionStorage,
   getStoredOrgId,
@@ -7,8 +7,7 @@ import {
   setStoredTokens,
 } from '../api/client'
 import { authApi, notificationsApi } from '../api/services'
-
-const AuthContext = createContext(null)
+import AuthContext from './authContextValue'
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
@@ -56,7 +55,7 @@ export function AuthProvider({ children }) {
   }, [refreshUnreadCount])
 
   useEffect(() => {
-    loadSession()
+    void Promise.resolve().then(loadSession)
   }, [loadSession])
 
   const login = useCallback(
@@ -128,6 +127,7 @@ export function AuthProvider({ children }) {
       logout,
       switchOrganization,
       refreshUnreadCount,
+      refreshSession: loadSession,
     }),
     [
       user,
@@ -140,16 +140,9 @@ export function AuthProvider({ children }) {
       logout,
       switchOrganization,
       refreshUnreadCount,
+      loadSession,
     ],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
-}
-
-export function useAuth() {
-  const ctx = useContext(AuthContext)
-  if (!ctx) {
-    throw new Error('useAuth must be used inside AuthProvider')
-  }
-  return ctx
 }
