@@ -54,7 +54,7 @@ def test_end_to_end_cohort_workflow_and_role_permissions():
     alana_client = _auth_client(enrolled_learner)
     bob_client = _auth_client(other_learner)
 
-    # 1. Admin creates Program -> Cohort -> Group -> Enrollment
+    # 1. Admin creates Program and Cohort; the assigned trainer creates groups and enrolls learners.
     prog_resp = admin_client.post(
         reverse("cohorts:program-list"),
         data={"name": "Web Development", "code": "WEB-101"},
@@ -79,15 +79,26 @@ def test_end_to_end_cohort_workflow_and_role_permissions():
     cohort_id = cohort_resp.json()["id"]
     assert cohort_resp.json()["trainers"] == [trainer.id]
 
-    group_resp = admin_client.post(
+    assert admin_client.post(
+        reverse("cohorts:group-list"),
+        data={"cohort": cohort_id, "name": "Group A"},
+        format="json",
+    ).status_code == 403
+    group_resp = trainer_client.post(
         reverse("cohorts:group-list"),
         data={"cohort": cohort_id, "name": "Group A"},
         format="json",
     )
     assert group_resp.status_code == 201
     group_id = group_resp.json()["id"]
+    assert group_resp.json()["code"].startswith("GRP-")
 
-    enroll_resp = admin_client.post(
+    assert admin_client.post(
+        reverse("cohorts:enrollment-list"),
+        data={"cohort": cohort_id, "group": group_id, "learner": enrolled_learner.id},
+        format="json",
+    ).status_code == 403
+    enroll_resp = trainer_client.post(
         reverse("cohorts:enrollment-list"),
         data={"cohort": cohort_id, "group": group_id, "learner": enrolled_learner.id},
         format="json",
@@ -123,7 +134,8 @@ def test_end_to_end_cohort_workflow_and_role_permissions():
     assert alana_client.get(reverse("cohorts:cohort-list")).json()["count"] == 1
     assert alana_client.get(reverse("cohorts:group-list")).json()["count"] == 1
     assert alana_client.get(reverse("cohorts:enrollment-list")).json()["count"] == 1
-    assert alana_client.get(reverse("cohorts:session-list")).json()["count"] == 1
+    # Draft sessions stay hidden from learners until the trainer publishes them.
+    assert alana_client.get(reverse("cohorts:session-list")).json()["count"] == 0
     assert (
         alana_client.post(
             reverse("cohorts:session-list"),
@@ -165,9 +177,12 @@ def test_multi_org_learner_enrollment_isolation():
     cohort_a = Cohort.objects.create(
         organization=org_a, program=prog_a, name="Cohort 6", status=Cohort.Status.ACTIVE
     )
-    admin_a = _auth_client(owner_a, org_a.id)
+    trainer_a = User.objects.create_user(email="trainer@emobilis.org", username="trainer_multi_a", password="StrongPassword123!")
+    Membership.objects.create(user=trainer_a, organization=org_a, role=Membership.Role.TRAINER)
+    cohort_a.trainers.add(trainer_a)
+    trainer_client_a = _auth_client(trainer_a, org_a.id)
     assert (
-        admin_a.post(
+        trainer_client_a.post(
             reverse("cohorts:enrollment-list"),
             data={"cohort": cohort_a.id, "learner": alana.id},
             format="json",
@@ -179,9 +194,12 @@ def test_multi_org_learner_enrollment_isolation():
     cohort_b = Cohort.objects.create(
         organization=org_b, program=prog_b, name="AI Cohort 1", status=Cohort.Status.ACTIVE
     )
-    admin_b = _auth_client(owner_b, org_b.id)
+    trainer_b = User.objects.create_user(email="trainer@jkuat.ac.ke", username="trainer_multi_b", password="StrongPassword123!")
+    Membership.objects.create(user=trainer_b, organization=org_b, role=Membership.Role.TRAINER)
+    cohort_b.trainers.add(trainer_b)
+    trainer_client_b = _auth_client(trainer_b, org_b.id)
     assert (
-        admin_b.post(
+        trainer_client_b.post(
             reverse("cohorts:enrollment-list"),
             data={"cohort": cohort_b.id, "learner": alana.id},
             format="json",
@@ -226,6 +244,10 @@ def test_cross_tenant_reference_and_validation_guards():
     )
 
     client_a = _auth_client(admin_a, org_a.id)
+    trainer_a = User.objects.create_user(email="trainer@orga.com", username="trainer_a", password="StrongPassword123!")
+    Membership.objects.create(user=trainer_a, organization=org_a, role=Membership.Role.TRAINER)
+    cohort_a1.trainers.add(trainer_a)
+    trainer_client_a = _auth_client(trainer_a, org_a.id)
 
     # Cannot create Cohort in Org A referencing Org B's Program.
     assert (
@@ -264,7 +286,7 @@ def test_cross_tenant_reference_and_validation_guards():
 
     # Cannot enroll learner into Cohort A1 with a Group belonging to Cohort A2.
     assert (
-        client_a.post(
+        trainer_client_a.post(
             reverse("cohorts:enrollment-list"),
             data={"cohort": cohort_a1.id, "group": group_a2.id, "learner": learner_a.id},
             format="json",
@@ -274,7 +296,7 @@ def test_cross_tenant_reference_and_validation_guards():
 
     # Cannot enroll an admin/trainer or an out-of-org user as a learner.
     assert (
-        client_a.post(
+        trainer_client_a.post(
             reverse("cohorts:enrollment-list"),
             data={"cohort": cohort_a1.id, "learner": admin_a.id},
             format="json",
@@ -282,7 +304,7 @@ def test_cross_tenant_reference_and_validation_guards():
         == 400
     )
     assert (
-        client_a.post(
+        trainer_client_a.post(
             reverse("cohorts:enrollment-list"),
             data={"cohort": cohort_a1.id, "learner": admin_b.id},
             format="json",
@@ -290,7 +312,7 @@ def test_cross_tenant_reference_and_validation_guards():
         == 400
     )
 
-    # Cannot create Session with duration_minutes <= 0.
+    # Only assigned trainers can create sessions; admins only manage structure.
     assert (
         client_a.post(
             reverse("cohorts:session-list"),
@@ -302,7 +324,7 @@ def test_cross_tenant_reference_and_validation_guards():
             },
             format="json",
         ).status_code
-        == 400
+        == 403
     )
 
     # Cross-tenant detail lookup returns 404.
