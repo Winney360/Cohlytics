@@ -10,7 +10,7 @@ from rest_framework.views import APIView
 from apps.accounts.models import Membership
 from apps.cohorts.models import Enrollment
 from apps.common.mixins import TenantModelViewSet, TenantScopedMixin
-from apps.common.permissions import HasOrganizationMembership, IsOrgTrainerOrAdmin
+from apps.common.permissions import HasOrganizationMembership, IsOrgTrainer, IsOrgTrainerOrAdmin
 from apps.common.tenancy import resolve_tenant_membership
 from apps.notifications.models import Announcement, Notification
 from apps.notifications.serializers import (
@@ -59,6 +59,12 @@ class AnnouncementViewSet(TenantModelViewSet):
                     & (Q(group__isnull=True) | Q(group_id__in=group_ids))
                 )
             )
+        if membership.role == Membership.Role.TRAINER:
+            return qs.filter(
+                Q(cohort__trainers=self.request.user)
+                | Q(cohort__program__trainers=self.request.user)
+                | Q(cohort__groups__trainers=self.request.user)
+            ).distinct()
         return qs
 
     @transaction.atomic
@@ -125,7 +131,7 @@ class NotificationViewSet(
 class SessionReminderView(APIView):
     """Send session reminder notifications to all learners targeted by a session."""
 
-    permission_classes = (IsOrgTrainerOrAdmin,)
+    permission_classes = (IsOrgTrainer,)
     serializer_class = SessionReminderSerializer
 
     def post(self, request):
@@ -135,6 +141,10 @@ class SessionReminderView(APIView):
         )
         serializer.is_valid(raise_exception=True)
         session = serializer.validated_data["session"]
+        if not session.is_published:
+            return Response({"detail": "Only published sessions can send reminders."}, status=status.HTTP_400_BAD_REQUEST)
+        if session.trainer_id != request.user.id:
+            return Response({"detail": "You are not assigned to this session."}, status=status.HTTP_403_FORBIDDEN)
         sent = send_session_reminders(
             session, custom_message=serializer.validated_data.get("message", "")
         )
