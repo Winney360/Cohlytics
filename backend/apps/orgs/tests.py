@@ -1,8 +1,12 @@
+import re
+from unittest.mock import patch
+
 import pytest
 from django.urls import reverse
 from rest_framework.test import APIClient
 
 from apps.accounts.models import Membership, User
+from apps.cohorts.models import Cohort, Program
 from apps.orgs.services import create_organization_with_admin
 
 pytestmark = pytest.mark.django_db
@@ -116,19 +120,19 @@ def test_member_management_roles_and_last_admin_guard():
     _org, admin_membership = create_organization_with_admin(name="SIC Kenya", owner=admin_user)
     client = _auth_client_for(admin_user)
 
-    # Admin adds a trainer (new user created automatically) and a learner.
-    add_trainer = client.post(
-        reverse("orgs:organization-member-list"),
-        data={
-            "email": "trainer@sic.org",
-            "first_name": "Sam",
-            "role": Membership.Role.TRAINER,
-            "password": "StrongPassword123!",
-        },
-        format="json",
-    )
-    assert add_trainer.status_code == 201
-    trainer_membership_id = add_trainer.json()["id"]
+    program = Program.objects.create(organization=_org, name="Software Development")
+    cohort = Cohort.objects.create(organization=_org, program=program, name="Cohort 1")
+    with patch("apps.accounts.serializers.send_mail") as send_mail:
+        invite = client.post(
+            reverse("accounts:invitation-create"),
+            data={"email": "trainer@sic.org", "first_name": "Sam", "cohort": cohort.id},
+            format="json",
+        )
+        assert invite.status_code == 201
+        token = re.search(r"token=([A-Za-z0-9_-]+)", send_mail.call_args.args[1]).group(1)
+    accepted = APIClient().post(reverse("accounts:invitation-accept"), data={"token": token, "password": "StrongPassword123!"}, format="json")
+    assert accepted.status_code == 200
+    trainer_membership_id = Membership.objects.get(user__email="trainer@sic.org", organization=_org).id
 
     # Admin cannot demote themselves if they are the only active admin.
     demote_self = client.patch(
@@ -138,17 +142,18 @@ def test_member_management_roles_and_last_admin_guard():
     )
     assert demote_self.status_code == 400
 
-    # Trainer can list members, but cannot add/remove members.
+    # Trainers cannot view the organization-wide member directory or add members directly.
     trainer_user = User.objects.get(email="trainer@sic.org")
     trainer_client = _auth_client_for(trainer_user)
-    assert trainer_client.get(reverse("orgs:organization-member-list")).status_code == 200
+    assert trainer_client.get(reverse("orgs:organization-member-list")).status_code == 403
+    assert trainer_client.post(reverse("orgs:organization-list-create"), data={"name": "Unauthorized workspace"}, format="json").status_code == 403
     assert (
         trainer_client.post(
             reverse("orgs:organization-member-list"),
             data={"email": "learner@sic.org", "role": Membership.Role.LEARNER},
             format="json",
         ).status_code
-        == 403
+        == 405
     )
 
     # Admin can promote trainer to admin, then remove the original membership or switch default org.
