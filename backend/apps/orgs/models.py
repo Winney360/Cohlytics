@@ -18,6 +18,10 @@ from apps.common.models import TimeStampedModel
 
 
 class Organization(TimeStampedModel):
+    class UsageMode(models.TextChoices):
+        NO_LMS = "no_lms", "No LMS"
+        HAS_LMS = "has_lms", "Has LMS"
+
     class Plan(models.TextChoices):
         CORE = "core", "Core"
         ANALYTICS = "analytics", "Analytics"
@@ -26,6 +30,12 @@ class Organization(TimeStampedModel):
     name = models.CharField(max_length=255)
     slug = models.SlugField(max_length=255, unique=True)
     industry_type = models.CharField(max_length=120, blank=True)
+    usage_mode = models.CharField(max_length=20, choices=UsageMode.choices, blank=True)
+    estimated_learners = models.PositiveIntegerField(default=0)
+    estimated_trainers = models.PositiveIntegerField(default=0)
+    estimated_cohorts = models.PositiveIntegerField(default=0)
+    estimated_programs = models.PositiveIntegerField(default=0)
+    onboarding_completed = models.BooleanField(default=True)
     subscription_plan = models.CharField(
         max_length=30,
         choices=Plan.choices,
