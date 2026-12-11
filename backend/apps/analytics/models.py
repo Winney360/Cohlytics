@@ -60,3 +60,31 @@ class LearnerRiskSnapshot(OrganizationOwnedModel):
 
     def __str__(self) -> str:
         return f"{self.learner} @ {self.cohort} [{self.risk_level}: {self.risk_score:.1f}]"
+
+
+class Intervention(OrganizationOwnedModel):
+    """Trainer follow-up record linked to a learner risk evaluation."""
+
+    class Status(models.TextChoices):
+        OPEN = "open", "Open"
+        CONTACTED = "contacted", "Contacted"
+        FOLLOW_UP = "follow_up", "Follow-up needed"
+        RESOLVED = "resolved", "Resolved"
+
+    cohort = models.ForeignKey("cohorts.Cohort", on_delete=models.CASCADE, related_name="interventions")
+    learner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="interventions")
+    risk_snapshot = models.ForeignKey(LearnerRiskSnapshot, on_delete=models.SET_NULL, null=True, blank=True, related_name="interventions")
+    assigned_trainer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="assigned_interventions")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="created_interventions")
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.OPEN)
+    notes = models.TextField(blank=True)
+    outcome = models.TextField(blank=True)
+    contacted_at = models.DateTimeField(null=True, blank=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("-updated_at", "-id")
+        indexes = [models.Index(fields=("organization", "assigned_trainer", "status"), name="idx_interv_org_tr_status")]
+
+    def __str__(self) -> str:
+        return f"{self.learner} intervention ({self.status})"
