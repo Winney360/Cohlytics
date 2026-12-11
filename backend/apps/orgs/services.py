@@ -33,6 +33,15 @@ PLAN_DEFAULT_MODULES: dict[str, dict[str, bool]] = {
 }
 
 
+def recommend_subscription_plan(*, usage_mode: str, learners: int, trainers: int, cohorts: int, programs: int) -> str:
+    """Recommend a starting tier from declared scale and whether an LMS exists."""
+    if usage_mode == Organization.UsageMode.NO_LMS:
+        return Organization.Plan.LEARNING_PLATFORM
+    if learners > 100 or trainers > 10 or cohorts > 8 or programs > 5:
+        return Organization.Plan.ANALYTICS
+    return Organization.Plan.CORE
+
+
 def generate_unique_org_slug(name: str) -> str:
     """Return a unique URL-safe slug derived from `name`."""
     base_slug = slugify(name) or "organization"
@@ -51,7 +60,13 @@ def create_organization_with_admin(
     name: str,
     owner: User,
     industry_type: str = "",
+    usage_mode: str = "",
+    estimated_learners: int = 0,
+    estimated_trainers: int = 0,
+    estimated_cohorts: int = 0,
+    estimated_programs: int = 0,
     plan: str = Organization.Plan.CORE,
+    onboarding_completed: bool = True,
     slug: str | None = None,
     make_default: bool = True,
 ) -> tuple[Organization, Membership]:
@@ -64,7 +79,13 @@ def create_organization_with_admin(
         name=name,
         slug=resolved_slug,
         industry_type=industry_type,
+        usage_mode=usage_mode,
+        estimated_learners=estimated_learners,
+        estimated_trainers=estimated_trainers,
+        estimated_cohorts=estimated_cohorts,
+        estimated_programs=estimated_programs,
         subscription_plan=plan,
+        onboarding_completed=onboarding_completed,
     )
     Subscription.objects.create(
         organization=organization,
