@@ -1,26 +1,13 @@
-"""
-Scikit-learn learner disengagement risk prediction model.
+"""Explainable learner disengagement risk scoring from observed cohort activity.
 
-Features (7 behavioral signals per learner within a cohort):
-1. attendance_rate (0..100): overall percentage of applicable sessions attended.
-2. recent_attendance_rate (0..100): attendance rate across the last 3 sessions.
-3. attendance_trend_delta (-100..100): recent_attendance_rate - earlier_attendance_rate.
-4. consecutive_missed (0..N): trailing consecutive missed/absent sessions.
-5. late_ratio (0..100): percentage of applicable sessions marked late.
-6. avg_participation (0..100): average participation score (50.0 neutral if unrecorded).
-7. milestone_completion_rate (0..100): weighted milestone completion (or attendance_rate if no milestones).
+This MVP scorer uses explicit, inspectable feature weights rather than synthetic
+training labels. Replace it with an outcome-trained model once intervention and
+learner outcome data have been collected and validated.
 """
 
 from __future__ import annotations
 
-from functools import lru_cache
-
-import numpy as np
-from sklearn.linear_model import LogisticRegression
-from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
-
-MODEL_VERSION = "logreg-v1"
+MODEL_VERSION = "engagement-rules-v2"
 
 FEATURE_NAMES = (
     "attendance_rate",
@@ -30,51 +17,8 @@ FEATURE_NAMES = (
     "late_ratio",
     "avg_participation",
     "milestone_completion_rate",
+    "engagement_score",
 )
-
-# Domain-calibrated synthetic learner profiles: (features..., is_high_risk)
-_CALIBRATION_DATA = np.array(
-    [
-        # Low-risk engaged learners (label = 0)
-        [95.0, 100.0, 8.0, 0.0, 5.0, 88.0, 90.0, 0],
-        [90.0, 90.0, 0.0, 0.0, 10.0, 80.0, 85.0, 0],
-        [85.0, 100.0, 15.0, 0.0, 0.0, 75.0, 80.0, 0],
-        [82.0, 80.0, -3.0, 0.0, 10.0, 72.0, 75.0, 0],
-        [78.0, 85.0, 10.0, 0.0, 15.0, 68.0, 70.0, 0],
-        [100.0, 100.0, 0.0, 0.0, 0.0, 95.0, 100.0, 0],
-        [75.0, 75.0, 0.0, 1.0, 10.0, 65.0, 60.0, 0],
-        [80.0, 70.0, -15.0, 0.0, 20.0, 62.0, 70.0, 0],
-        [88.0, 90.0, 5.0, 0.0, 5.0, 55.0, 80.0, 0],
-        [74.0, 75.0, 0.0, 1.0, 15.0, 60.0, 65.0, 0],
-        # At-risk / disengaging learners (label = 1)
-        [30.0, 0.0, -50.0, 3.0, 10.0, 25.0, 20.0, 1],
-        [45.0, 0.0, -60.0, 3.0, 15.0, 30.0, 25.0, 1],
-        [50.0, 33.3, -33.3, 2.0, 20.0, 35.0, 30.0, 1],
-        [40.0, 33.3, -20.0, 2.0, 25.0, 20.0, 10.0, 1],
-        [20.0, 0.0, -40.0, 4.0, 0.0, 15.0, 0.0, 1],
-        [55.0, 33.3, -45.0, 2.0, 25.0, 40.0, 35.0, 1],
-        [60.0, 33.3, -40.0, 2.0, 30.0, 35.0, 40.0, 1],
-        [35.0, 0.0, -50.0, 3.0, 20.0, 45.0, 25.0, 1],
-        [65.0, 60.0, -15.0, 1.0, 25.0, 50.0, 55.0, 1],
-        [52.0, 33.3, -30.0, 2.0, 35.0, 38.0, 30.0, 1],
-    ],
-    dtype=float,
-)
-
-
-@lru_cache(maxsize=1)
-def get_risk_model() -> Pipeline:
-    """Build and cache the calibrated scikit-learn risk scoring pipeline."""
-    X = _CALIBRATION_DATA[:, :-1]
-    y = _CALIBRATION_DATA[:, -1].astype(int)
-    pipeline = Pipeline(
-        [
-            ("scaler", StandardScaler()),
-            ("clf", LogisticRegression(C=0.45, random_state=42)),
-        ]
-    )
-    pipeline.fit(X, y)
-    return pipeline
 
 
 def classify_risk_level(risk_score: float) -> str:
@@ -86,46 +30,30 @@ def classify_risk_level(risk_score: float) -> str:
 
 
 def explain_risk_factors(features: dict[str, float], *, has_milestones: bool) -> tuple[list[str], list[str]]:
-    """Produce human-readable indicators and actionable trainer recommendations."""
     indicators: list[str] = []
     actions: list[str] = []
 
     if features["attendance_trend_delta"] <= -20.0:
         indicators.append(
-            f"Attendance declining (recent {features['recent_attendance_rate']:.1f}% vs "
-            f"trend delta {features['attendance_trend_delta']:+.1f}%)"
+            f"Attendance reduced by {abs(features['attendance_trend_delta']):.1f}% compared with earlier sessions."
         )
-        actions.append("Schedule a 1:1 check-in to identify recent blockers.")
-
+        actions.append("Contact the learner to understand recent barriers to attendance.")
     if features["consecutive_missed"] >= 2:
-        missed = int(features["consecutive_missed"])
-        indicators.append(f"{missed} consecutive missed sessions")
-        actions.append("Send an immediate follow-up with missed session recordings/notes.")
-
+        indicators.append(f"Missed {int(features['consecutive_missed'])} consecutive sessions.")
+        actions.append("Arrange a check-in and agree on a catch-up plan.")
     if features["attendance_rate"] < 65.0:
-        indicators.append(f"Low overall attendance ({features['attendance_rate']:.1f}%)")
-        if "Schedule a 1:1 check-in to identify recent blockers." not in actions:
-            actions.append("Review attendance expectations and agree on a catch-up plan.")
-
-    if features["late_ratio"] >= 30.0:
-        indicators.append(f"Frequent late arrivals ({features['late_ratio']:.1f}% of sessions)")
-        actions.append("Check schedule conflicts affecting punctual session attendance.")
-
+        indicators.append(f"Attendance is {features['attendance_rate']:.1f}%.")
+        actions.append("Review attendance expectations and identify support needed to re-engage.")
     if features["avg_participation"] < 45.0:
-        indicators.append(f"Low session participation ({features['avg_participation']:.1f}/100)")
-        actions.append("Pair learner with a peer group or assign targeted guided exercises.")
-
+        indicators.append(f"Participation averages {features['avg_participation']:.1f}/100.")
+        actions.append("Ask the learner about barriers to participation and offer guided support.")
     if has_milestones and features["milestone_completion_rate"] < 50.0:
-        indicators.append(
-            f"Behind on milestones ({features['milestone_completion_rate']:.1f}% completed)"
-        )
-        actions.append("Break upcoming milestone into smaller deliverables with mentor check-ins.")
-
+        indicators.append(f"Milestone completion is {features['milestone_completion_rate']:.1f}%.")
+        actions.append("Break the next milestone into smaller steps with a trainer check-in.")
     if not indicators:
-        indicators.append("Engagement and attendance metrics are on track.")
+        indicators.append("Recorded attendance, participation, and progress are currently on track.")
         actions.append("Continue regular encouragement and progress feedback.")
-
-    return indicators, actions
+    return indicators, list(dict.fromkeys(actions))
 
 
 def score_learner_risk(
@@ -134,30 +62,37 @@ def score_learner_risk(
     recorded_sessions_count: int,
     has_milestones: bool,
 ) -> dict:
-    """
-    Score a learner's disengagement risk (0..100) using scikit-learn LogisticRegression.
-    """
+    """Return a 0–100 heuristic risk score and human-readable explanation."""
     if recorded_sessions_count == 0:
         return {
             "risk_score": 0.0,
             "risk_level": "LOW",
-            "indicators": ["Insufficient session attendance history yet."],
-            "recommended_actions": ["Continue monitoring once sessions are recorded."],
+            "indicators": ["Insufficient session history to estimate disengagement risk."],
+            "recommended_actions": ["Continue monitoring after published sessions are completed."],
             "model_version": MODEL_VERSION,
         }
 
-    vector = np.array([[features[name] for name in FEATURE_NAMES]], dtype=float)
-    prob_at_risk = float(get_risk_model().predict_proba(vector)[0][1])
-    risk_score = round(prob_at_risk * 100.0, 1)
-    risk_level = classify_risk_level(risk_score)
-    indicators, recommended_actions = explain_risk_factors(
-        features, has_milestones=has_milestones
-    )
-
+    attendance_component = (100 - features["attendance_rate"]) * 0.30
+    declining_component = min(20.0, max(0.0, -features["attendance_trend_delta"]) * 0.40)
+    missed_component = min(20.0, features["consecutive_missed"] * 5.0)
+    participation_component = (100 - features["avg_participation"]) * 0.15
+    milestone_component = (100 - features["milestone_completion_rate"]) * (0.10 if has_milestones else 0.0)
+    late_component = min(5.0, features["late_ratio"] * 0.05)
+    engagement_component = (100 - features["engagement_score"]) * 0.10
+    risk_score = round(min(100.0, max(0.0, sum((
+        attendance_component,
+        declining_component,
+        missed_component,
+        participation_component,
+        milestone_component,
+        late_component,
+        engagement_component,
+    )))), 1)
+    indicators, actions = explain_risk_factors(features, has_milestones=has_milestones)
     return {
         "risk_score": risk_score,
-        "risk_level": risk_level,
+        "risk_level": classify_risk_level(risk_score),
         "indicators": indicators,
-        "recommended_actions": recommended_actions,
+        "recommended_actions": actions,
         "model_version": MODEL_VERSION,
     }
