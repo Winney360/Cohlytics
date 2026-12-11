@@ -85,6 +85,13 @@ class Notification(OrganizationOwnedModel):
         blank=True,
         related_name="notifications",
     )
+    risk_snapshot = models.ForeignKey(
+        "analytics.LearnerRiskSnapshot",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="notifications",
+    )
     notification_type = models.CharField(
         max_length=25,
         choices=Type.choices,
@@ -102,6 +109,13 @@ class Notification(OrganizationOwnedModel):
             models.Index(
                 fields=["organization", "recipient", "is_read"],
                 name="idx_notif_org_rec_read",
+            )
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=("recipient", "risk_snapshot", "notification_type"),
+                condition=models.Q(risk_snapshot__isnull=False),
+                name="uniq_risk_notification_per_recipient",
             )
         ]
 
