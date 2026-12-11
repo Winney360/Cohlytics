@@ -1,4 +1,6 @@
 import pytest
+from datetime import timedelta
+from django.utils import timezone
 from django.urls import reverse
 from rest_framework.test import APIClient
 
@@ -44,6 +46,7 @@ def test_self_checkin_and_trainer_verification_flow():
     cohort = Cohort.objects.create(
         organization=org, program=program, name="Cohort 1", status=Cohort.Status.ACTIVE
     )
+    cohort.trainers.add(trainer)
     Enrollment.objects.create(organization=org, cohort=cohort, learner=learner)
     session = Session.objects.create(
         organization=org,
@@ -52,6 +55,10 @@ def test_self_checkin_and_trainer_verification_flow():
         title="Models & Migrations",
         session_date="2026-03-01",
         status=Session.Status.IN_PROGRESS,
+        is_published=True,
+        attendance_opens_at=timezone.now() - timedelta(minutes=5),
+        attendance_closes_at=timezone.now() + timedelta(minutes=30),
+        attendance_opened_at=timezone.now() - timedelta(minutes=1),
     )
 
     learner_client = _auth_client(learner, org.id)
@@ -118,6 +125,9 @@ def test_bulk_attendance_and_group_validation():
 
     program = Program.objects.create(organization=org, name="Data")
     cohort = Cohort.objects.create(organization=org, program=program, name="C1")
+    trainer = User.objects.create_user(email="trainer@bulk.org", username="bulk_trainer", password="StrongPassword123!")
+    Membership.objects.create(user=trainer, organization=org, role=Membership.Role.TRAINER)
+    cohort.trainers.add(trainer)
     group_a = Group.objects.create(organization=org, cohort=cohort, name="Group A")
     group_b = Group.objects.create(organization=org, cohort=cohort, name="Group B")
     Enrollment.objects.create(organization=org, cohort=cohort, group=group_a, learner=learner_a)
@@ -134,7 +144,7 @@ def test_bulk_attendance_and_group_validation():
         session_date="2026-03-03",
     )
 
-    client = _auth_client(admin, org.id)
+    client = _auth_client(trainer, org.id)
 
     # Bulk mark cohort-wide session
     bulk_resp = client.post(
@@ -184,6 +194,9 @@ def test_progress_aggregation_milestones_and_tenant_scoping():
 
     program = Program.objects.create(organization=org, name="Web Dev")
     cohort = Cohort.objects.create(organization=org, program=program, name="Cohort 6")
+    trainer = User.objects.create_user(email="trainer@prog.org", username="prog_trainer", password="StrongPassword123!")
+    Membership.objects.create(user=trainer, organization=org, role=Membership.Role.TRAINER)
+    cohort.trainers.add(trainer)
     other_prog = Program.objects.create(organization=other_org, name="Other Prog")
     other_cohort = Cohort.objects.create(organization=other_org, program=other_prog, name="Other C")
 
@@ -191,10 +204,10 @@ def test_progress_aggregation_milestones_and_tenant_scoping():
     Enrollment.objects.create(organization=org, cohort=cohort, learner=learner2)
 
     s1 = Session.objects.create(
-        organization=org, cohort=cohort, title="S1", session_date="2026-03-01"
+        organization=org, cohort=cohort, title="S1", session_date="2026-03-01", is_published=True
     )
     s2 = Session.objects.create(
-        organization=org, cohort=cohort, title="S2", session_date="2026-03-02"
+        organization=org, cohort=cohort, title="S2", session_date="2026-03-02", is_published=True
     )
     # Cancelled session should NOT count toward sessions_total
     Session.objects.create(
@@ -234,7 +247,8 @@ def test_progress_aggregation_milestones_and_tenant_scoping():
     Milestone.objects.create(organization=org, cohort=cohort, title="React Project", weight=3)
 
     admin_client = _auth_client(admin, org.id)
-    mp_resp = admin_client.post(
+    trainer_client = _auth_client(trainer, org.id)
+    mp_resp = trainer_client.post(
         reverse("attendance:milestone-progress-list"),
         data={
             "milestone": m1.id,
@@ -266,8 +280,8 @@ def test_progress_aggregation_milestones_and_tenant_scoping():
     assert l1["milestones_completed"] == 1
     # Weighted milestone completion: 1 / (1 + 3) = 25.0%
     assert l1["milestone_completion_rate"] == 25.0
-    # Overall progress: 0.5 * 100.0 + 0.5 * 25.0 = 62.5
-    assert l1["overall_progress"] == 62.5
+    # Overall progress weights attendance, milestones, and participation.
+    assert l1["overall_progress"] == 71.5
 
     l2 = rows[learner2.id]
     assert l2["attendance_rate"] == 0.0
