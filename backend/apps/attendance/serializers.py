@@ -4,7 +4,7 @@ from rest_framework import serializers
 
 from apps.accounts.models import User
 from apps.accounts.serializers import UserSummarySerializer
-from apps.attendance.models import Attendance, Milestone, MilestoneProgress
+from apps.attendance.models import Attendance, LearnerProgress, Milestone, MilestoneProgress
 from apps.cohorts.models import Cohort, Enrollment, Session
 from apps.cohorts.serializers import TenantSerializerMixin, _require_same_org
 
@@ -20,7 +20,10 @@ def _require_enrolled_in_session(learner: User, session: Session, field_name: st
         raise serializers.ValidationError(
             {field_name: "Learner is not actively enrolled in this session's cohort."}
         )
-    if session.group_id is not None and enrollment.group_id != session.group_id:
+    target_group_ids = set(session.target_groups.values_list("id", flat=True))
+    if session.group_id is not None:
+        target_group_ids.add(session.group_id)
+    if target_group_ids and enrollment.group_id not in target_group_ids:
         raise serializers.ValidationError(
             {field_name: "Learner does not belong to the group assigned to this session."}
         )
@@ -165,10 +168,15 @@ class SelfCheckInSerializer(TenantSerializerMixin, serializers.Serializer):
 
         _require_same_org(session, org, "session")
 
-        if session.status not in (Session.Status.SCHEDULED, Session.Status.IN_PROGRESS):
+        now = timezone.now()
+        if not session.is_published:
             raise serializers.ValidationError(
-                {"session": "Self check-in is only allowed for scheduled or in-progress sessions."}
+                {"session": "This session has not been published."}
             )
+        if not session.attendance_opened_at or session.attendance_closed_at:
+            raise serializers.ValidationError({"session": "Attendance is not currently open."})
+        if not session.attendance_opens_at or not session.attendance_closes_at or not (session.attendance_opens_at <= now < session.attendance_closes_at):
+            raise serializers.ValidationError({"session": "The attendance check-in window is closed."})
 
         _require_enrolled_in_session(user, session, field_name="session")
 
@@ -238,6 +246,14 @@ class MilestoneSerializer(TenantSerializerMixin, serializers.ModelSerializer):
 
         _require_same_org(cohort, org, "cohort")
 
+        request = self.context.get("request")
+        if request and request.user.is_authenticated and cohort is not None:
+            from django.db.models import Q
+            if not cohort.__class__.objects.filter(pk=cohort.pk).filter(
+                Q(trainers=request.user) | Q(program__trainers=request.user) | Q(groups__trainers=request.user)
+            ).exists():
+                raise serializers.ValidationError({"cohort": "You are not assigned to this cohort."})
+
         if cohort is not None and title is not None:
             dup_qs = Milestone.objects.filter(cohort=cohort, title=title)
             if self.instance is not None:
@@ -289,6 +305,14 @@ class MilestoneProgressSerializer(TenantSerializerMixin, serializers.ModelSerial
 
         _require_same_org(milestone, org, "milestone")
 
+        request = self.context.get("request")
+        if request and request.user.is_authenticated and milestone is not None:
+            from django.db.models import Q
+            if not milestone.cohort.__class__.objects.filter(pk=milestone.cohort_id).filter(
+                Q(trainers=request.user) | Q(program__trainers=request.user) | Q(groups__trainers=request.user)
+            ).exists():
+                raise serializers.ValidationError({"milestone": "You are not assigned to this cohort."})
+
         if milestone is not None and learner is not None:
             enrolled = (
                 Enrollment.objects.filter(
@@ -335,3 +359,19 @@ class LearnerProgressSummarySerializer(serializers.Serializer):
     milestones_completed = serializers.IntegerField()
     milestone_completion_rate = serializers.FloatField()
     overall_progress = serializers.FloatField()
+    engagement_score = serializers.FloatField()
+
+
+class LearnerProgressRecordSerializer(serializers.ModelSerializer):
+    cohort_name = serializers.CharField(source="cohort.name", read_only=True)
+    learner_name = serializers.CharField(source="learner.get_full_name", read_only=True)
+    learner_email = serializers.EmailField(source="learner.email", read_only=True)
+
+    class Meta:
+        model = LearnerProgress
+        fields = (
+            "id", "cohort", "cohort_name", "learner", "learner_name", "learner_email",
+            "attendance_rate", "participation_score", "sessions_attended", "sessions_total",
+            "completion_rate", "overall_progress", "engagement_score", "calculated_at",
+        )
+        read_only_fields = fields
